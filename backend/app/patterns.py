@@ -20,23 +20,35 @@ class PatternRule:
     expressions: tuple[str, ...]
 
 
+BRAKE_PEDAL = r"(?:brake\s+pedal|(?:while braking|when I braked),?\s+(?:the|my)\s+pedal)"
+
+
 RULES = (
     PatternRule(
         "engine_stall", "Engine stalling / power loss",
         "Narratives mentioning engine stalling or unexpected loss of propulsion.",
         (
-            r"\b(?:engine|vehicle|car)\s+(?:suddenly\s+)?(?:stalled|stalls|shut\s*(?:off|down)|lost\s+power)\b",
+            r"\b(?:engine|vehicle|car)\s+(?:suddenly\s+)?(?:stalled|stalls|died|shut\s*(?:off|down)|lost\s+power)\b",
             r"\bloss of (?:engine\s+)?power\b",
             r"\bengine (?:cut|cuts) out\b",
         ),
     ),
     PatternRule(
         "braking", "Brake performance concerns",
-        "Narratives describing reduced braking or brake-pedal problems.",
+        "Reports that describe reduced braking or brakes that would not stop the vehicle.",
         (
             r"\bbrakes?\s+(?:failed|fail|stopped working|not working|lost pressure)\b",
-            r"\bbrake pedal\s+(?:went|goes|sank)\s+to\s+(?:the\s+)?floor\b",
+            r"\bbrakes?\s+(?:would not|wouldn't|could not|couldn't)\s+stop\s+(?:the|my)\s+(?:car|vehicle)\b",
             r"\bloss of braking\b",
+        ),
+    ),
+    PatternRule(
+        "brake_pedal_pressure", "Brake pedal loses pressure",
+        "Reports describing a soft or spongy brake pedal or a pedal that sinks to the floor.",
+        (
+            rf"\b{BRAKE_PEDAL}\s+(?:felt|feels|went|goes|became|was)\s+(?:very\s+)?(?:soft|spongy)\b",
+            rf"\b{BRAKE_PEDAL}\s+(?:went|goes|sank|sinks|dropped|drops)\s+(?:all the way\s+)?to\s+(?:the\s+)?floor\b",
+            r"\bbrake pedal\s+(?:lost|loses)\s+pressure\b",
         ),
     ),
     PatternRule(
@@ -46,6 +58,7 @@ RULES = (
             r"\b(?:loss|lost) of (?:power\s+)?steering\b",
             r"\bsteering (?:wheel\s+)?(?:locked|locks|became stiff)\b",
             r"\bpower steering\s+(?:failed|stopped working)\b",
+            r"\bsteering wheel\s+(?:was|became|felt)\s+(?:heavy|hard to turn)\b",
         ),
     ),
     PatternRule(
@@ -127,37 +140,36 @@ def matched_phrases(summary: str | None) -> dict[str, str]:
 def group_complaints(complaints: Iterable) -> list[dict]:
     """Build evidence-backed groups from SQL Complaint objects, no schema migration.
 
-    All matched ODI IDs are included for UI filtering; three sample records per
-    group carry literal excerpts and official source links. The count is the
-    number of distinct complaint IDs, not confirmed faults.
+    Each ODI contributes at most once per group. The response includes a
+    quoted match for each report and source links for up to three examples.
     """
-    grouped = defaultdict(list)
+    grouped = defaultdict(dict)
     for complaint in complaints:
+        odi_number = str(complaint.odi_number)
         for key, phrase in matched_phrases(complaint.summary).items():
-            grouped[key].append((complaint, phrase))
+            grouped[key].setdefault(odi_number, (complaint.summary, phrase))
 
     result = []
     for rule in RULES:
-        rows = grouped.get(rule.key, [])
+        rows = grouped.get(rule.key)
         if not rows:
             continue
-        # Input rows are already unique by ODI number for a vehicle in SQL.
-        odi_numbers = list(dict.fromkeys(str(c.odi_number) for c, _ in rows))
         examples = [
             {
-                "odi_number": str(c.odi_number),
+                "odi_number": odi,
                 "matched_phrase": phrase,
-                "summary": c.summary,
-                "source_url": "https://api.nhtsa.gov/complaints/odinumber?odinumber=" + quote(str(c.odi_number), safe=""),
+                "summary": summary,
+                "source_url": "https://api.nhtsa.gov/complaints/odinumber?odinumber=" + quote(odi, safe=""),
             }
-            for c, phrase in rows[:3]
+            for odi, (summary, phrase) in list(rows.items())[:3]
         ]
         result.append({
             "key": rule.key,
             "title": rule.title,
             "description": rule.description,
-            "count": len(odi_numbers),
-            "odi_numbers": odi_numbers,
+            "count": len(rows),
+            "odi_numbers": list(rows),
+            "matched_phrases": {odi: phrase for odi, (_, phrase) in rows.items()},
             "examples": examples,
         })
     return sorted(result, key=lambda item: (-item["count"], item["title"]))

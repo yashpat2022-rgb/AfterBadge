@@ -14,7 +14,7 @@ from app.service import vehicle_details
 def test_detects_specific_phrases_not_just_component():
     found = matched_phrases("While driving, the engine stalled and the brake pedal went to the floor.")
     assert found["engine_stall"].lower() == "engine stalled"
-    assert "braking" in found
+    assert found["brake_pedal_pressure"] == "brake pedal went to the floor"
     assert "steering" not in found
     assert matched_phrases("Routine inspection of engine, steering and brakes") == {}
     assert matched_phrases(None) == {}
@@ -39,6 +39,29 @@ def test_groups_one_complaint_once_per_pattern_and_links_source():
     assert "odinumber=1001" in engine["examples"][0]["source_url"]
     assert engine["examples"][0]["matched_phrase"] == "Engine stalled"
     assert next(p for p in groups if p["key"] == "steering")["count"] == 1
+
+
+def test_brake_pedal_group_matches_paraphrases_and_counts_distinct_reports():
+    complaints = [
+        Complaint(odi_number="2001", summary="The brake pedal went soft. The brake pedal sank to the floor."),
+        Complaint(odi_number="2001", summary="My brake pedal dropped to the floor again."),
+        Complaint(odi_number="2002", summary="While braking, the pedal sank all the way to the floor."),
+        Complaint(odi_number="2003", summary="The BRAKE PEDAL felt very spongy on the way home."),
+        Complaint(odi_number="2004", summary="The brake pedal lost pressure."),
+        Complaint(odi_number="2005", summary="The clutch pedal sank to the floor. The brakes worked normally."),
+        Complaint(odi_number="2006", summary="The brake pedal never felt soft."),
+    ]
+    [group] = group_complaints(complaints)
+    assert group["key"] == "brake_pedal_pressure"
+    assert group["count"] == 4
+    assert group["odi_numbers"] == ["2001", "2002", "2003", "2004"]
+    assert [item["odi_number"] for item in group["examples"]] == ["2001", "2002", "2003"]
+    assert group["matched_phrases"] == {
+        "2001": "brake pedal went soft",
+        "2002": "While braking, the pedal sank all the way to the floor",
+        "2003": "BRAKE PEDAL felt very spongy",
+        "2004": "brake pedal lost pressure",
+    }
 
 
 def test_vehicle_details_includes_patterns_from_saved_records():
@@ -81,6 +104,7 @@ def test_api_returns_pattern_evidence_from_existing_database():
         assert body["problem_patterns"][0]["key"] == "airbag"
         assert body["problem_patterns"][0]["count"] == 1
         assert body["problem_patterns"][0]["examples"][0]["odi_number"] == "54321"
+        assert body["problem_patterns"][0]["matched_phrases"] == {"54321": "airbag did not deploy"}
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

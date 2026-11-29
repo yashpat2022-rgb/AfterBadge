@@ -170,3 +170,15 @@
   color: #a6b9ca;
   font-size: 12px;
 }
+
+
+.record .group-match {
+  margin: 10px 0 0;
+  padding: 7px 10px;
+  border-left: 2px solid #386e69;
+  color: #a4e3d3;
+}
+
+.group-match strong {
+  margin-right: 4px;
+}

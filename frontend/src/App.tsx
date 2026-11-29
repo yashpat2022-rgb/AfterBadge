@@ -32,6 +32,7 @@ type ProblemPattern = {
   description: string;
   count: number;
   odi_numbers: string[];
+  matched_phrases?: Record<string, string>;
   examples: PatternExample[];
 };
 type VehicleSummary = { id: number; make: string; model: string; year: number };
@@ -62,6 +63,7 @@ type Comparison = {
 };
 
 type Tab = "problems" | "complaints" | "recalls";
+const COMPLAINT_PAGE_SIZE = 150;
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -82,6 +84,7 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("problems");
   const [componentFilter, setComponentFilter] = useState("ALL");
   const [patternFilter, setPatternFilter] = useState<string | null>(null);
+  const [complaintLimit, setComplaintLimit] = useState(COMPLAINT_PAGE_SIZE);
   const [leftId, setLeftId] = useState("");
   const [rightId, setRightId] = useState("");
   const [comparison, setComparison] = useState<Comparison | null>(null);
@@ -223,6 +226,16 @@ export default function App() {
       setComparisonLoading(false);
     }
   }
+
+  useEffect(() => {
+    setComplaintLimit(COMPLAINT_PAGE_SIZE);
+  }, [vehicle?.id, componentFilter, patternFilter]);
+
+  useEffect(() => {
+    if (tab === "complaints" && patternFilter) {
+      document.getElementById("complaint-records-heading")?.focus();
+    }
+  }, [tab, patternFilter]);
 
   const selectedPattern = vehicle?.problem_patterns?.find(
     (p) => p.key === patternFilter,
@@ -502,7 +515,7 @@ export default function App() {
                 className={tab === "problems" ? "active" : ""}
                 onClick={() => setTab("problems")}
               >
-                Problem patterns
+                Problem groups
               </button>
               <button
                 role="tab"
@@ -526,21 +539,19 @@ export default function App() {
               <div className="pattern-layout">
                 <div className="content-card">
                   <div className="card-heading">
-                    <h3>Potential symptom patterns</h3>
-                    <span className="micro-label">EXPLICIT PHRASE MATCHES</span>
+                    <h3>Similar reported problems</h3>
+                    <span className="micro-label">MATCHED REPORTS</span>
                   </div>
                   <p className="muted">
-                    Our first detection engine searches complaint narratives for
-                    specific phrases. Each match is traceable to its original
-                    complaint. These are possible symptom mentions, not verified
-                    problems or diagnoses.
+                    Each group collects complaints that describe a similar symptom.
+                    A report counts once per group. Open a group to see the
+                    matching phrases and original complaints.
                   </p>
                   {!vehicle.problem_patterns ||
                   vehicle.problem_patterns.length === 0 ? (
                     <div className="pattern-empty">
-                      No symptom phrases matched our current rules. This does
-                      not mean the vehicle has no reported problems. Check the
-                      complaint records and component categories below.
+                      No matches for the current problem groups. You can still
+                      browse the original complaints.
                     </div>
                   ) : (
                     <div className="pattern-grid">
@@ -577,8 +588,7 @@ export default function App() {
                               setTab("complaints");
                             }}
                           >
-                            Review {p.count} source{" "}
-                            {p.count === 1 ? "report" : "reports"} ↗
+                            View {p.count} {p.count === 1 ? "complaint" : "complaints"}
                           </button>
                         </article>
                       ))}
@@ -630,7 +640,7 @@ export default function App() {
             {tab === "complaints" && (
               <div className="content-card">
                 <div className="card-heading">
-                  <h3>Original owner complaints</h3>
+                  <h3 id="complaint-records-heading" tabIndex={-1}>Original owner complaints</h3>
                   <select
                     aria-label="Filter by component"
                     value={componentFilter}
@@ -648,25 +658,25 @@ export default function App() {
                 {selectedPattern && (
                   <div className="filter-chip">
                     <span>
-                      Showing phrase matches:{" "}
+                      Problem group:{" "}
                       <strong>{selectedPattern.title}</strong>
                     </span>
                     <button
                       type="button"
                       onClick={() => setPatternFilter(null)}
                     >
-                      Clear pattern filter ×
+                      Clear group filter
                     </button>
                   </div>
                 )}
                 <p className="muted">
-                  Showing {Math.min(complaints.length, 150)} of{" "}
+                  Showing {Math.min(complaints.length, complaintLimit)} of{" "}
                   {complaints.length} matching complaint records. Reports are
                   allegations submitted by consumers, not verified defects or
                   failure rates.
                 </p>
                 <div className="records">
-                  {complaints.slice(0, 150).map((c) => (
+                  {complaints.slice(0, complaintLimit).map((c) => (
                     <article className="record" key={c.odi_number}>
                       <div className="record-top">
                         <strong>ODI #{c.odi_number}</strong>
@@ -681,6 +691,12 @@ export default function App() {
                         ))}
                       </div>
                       <p>{c.summary || "No description provided."}</p>
+                      {selectedPattern?.matched_phrases?.[c.odi_number] && (
+                        <p className="group-match">
+                          <strong>Matched phrase</strong>{" "}
+                          “{selectedPattern.matched_phrases[c.odi_number]}”
+                        </p>
+                      )}
                       <AiComplaintAnalysis
                         odiNumber={c.odi_number}
                         sourceUrl={c.source_url}
@@ -690,11 +706,14 @@ export default function App() {
                     </article>
                   ))}
                 </div>
-                {complaints.length > 150 && (
-                  <p className="muted">
-                    Only the first 150 matching records are displayed.
-                    Pagination is planned for a later release.
-                  </p>
+                {complaints.length > complaintLimit && (
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setComplaintLimit((limit) => limit + COMPLAINT_PAGE_SIZE)}
+                  >
+                    Show more complaints
+                  </button>
                 )}
               </div>
             )}

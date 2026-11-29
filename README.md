@@ -81,9 +81,12 @@ remains `backend/autoinsight.db` for compatibility with v0.2 installs.
 - `GET /api/compare?left_id=1&right_id=2`: side-by-side component comparisons
 - `POST /api/vehicles/sync?make=ACURA&model=RDX&year=2012`: import/refresh NHTSA records (local development only)
 
-Each `problem_patterns` entry contains its rule key/title, matched report
-count, original ODI IDs, and up to three evidence examples with source URLs.
-There can be multiple patterns in a single complaint.
+Each `problem_patterns` entry includes the group name, distinct report count,
+matching ODI IDs, a quoted phrase for each report, and up to three examples.
+Open **Problem groups** to browse matches and follow links to the original
+NHTSA complaints. A report can appear in multiple groups for different
+symptoms. For example, a soft brake pedal and a pedal that sinks while braking
+both fit **Brake pedal loses pressure**.
 
 ## Important limitations and safeguards
 
