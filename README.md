@@ -1,34 +1,21 @@
-# AfterBadge — What the badge won't tell you
+# AfterBadge
 
-**A full-stack app for exploring vehicle complaints and recalls**
+I built AfterBadge because I wanted a better way to see what people were actually reporting about a car. If I'm comparing two cars, I'd rather see what keeps coming up and read a few of the original complaints than just look at a reliability score.
 
-AfterBadge imports public U.S. National Highway Traffic Safety Administration
-(NHTSA) records so you can compare cars and trace recurring symptoms back to
-the reports that mention them. Built with React, TypeScript, FastAPI,
-SQLAlchemy, and SQLite.
+It pulls public complaints and recalls from the National Highway Traffic Safety Administration (NHTSA). I used React and TypeScript for the frontend and Python, FastAPI, SQLAlchemy, and SQLite for the backend.
 
-## What you can do
+## what you can do
 
-- **Garage:** Search by model year, make, and model, then import complaints and
-  recalls. Reopen recently viewed vehicle reports without fetching them again.
-- **Compare:** Compare two saved vehicles by reported components and recalls.
-- **Problem groups:** Browse recurring symptoms and open the exact supporting
-  complaint narratives and official NHTSA links. The phrase-based explorer
-  works without an AI key.
-- **Optional Gemini analysis:** Classify an individual complaint, compare
-  versioned runs, and flag uncertain results. Reviewer corrections stay
-  separate from the original output.
-- **Automated tests:** Exercise imports, comparison, symptom grouping, and
-  analysis history without calling Gemini.
+- **Garage:** Pick a year, make, and model to load its complaints and recalls. Once the car is saved, you can open its report again without importing it again.
+- **Compare:** Pick two saved cars and see their recalls and most reported parts side by side.
+- **Problem groups:** See complaints that describe the same thing, even if the wording is a little different. A soft brake pedal and a pedal that sinks while braking can both show up under **Brake pedal loses pressure**. Click a group to read the complaints it matched.
+- **AI analysis:** Open a complaint and use Gemini to pull out the symptoms and the parts the owner mentioned. This part is optional. The rest of the app works without an API key.
 
-An owner report is not proof of a defect. AfterBadge does not assign reliability
-or safety ratings.
+## how to run it on macOS
 
-## Run on macOS
+You'll need Python 3.11 or newer and Node.js 20 or newer. Open the project in VS Code and use two terminals.
 
-Requires Python 3.11+ and Node.js 20+. Open this directory in VS Code.
-
-### Terminal 1 (backend)
+### Terminal 1: backend
 
 ```bash
 cd backend
@@ -39,9 +26,9 @@ python -m pytest -q
 uvicorn app.main:app --reload
 ```
 
-Backend docs: http://127.0.0.1:8000/docs
+The API docs are at http://127.0.0.1:8000/docs.
 
-### Terminal 2 (frontend)
+### Terminal 2: frontend
 
 ```bash
 cd frontend
@@ -51,114 +38,54 @@ npm run dev
 
 Open http://127.0.0.1:5173.
 
-### Enable Gemini (optional)
+### if you want to use Gemini
 
-Add `GEMINI_API_KEY=your_key_here` to the ignored `backend/.env` file and
-start the backend with `AFTERBADGE_ENABLE_AI=true uvicorn app.main:app --reload`.
-Garage, Compare, and the phrase-based problem groups do not need a key.
-Use only public complaint text with Gemini and keep your API key and local
-database out of Git.
+Put `GEMINI_API_KEY=your_key_here` in `backend/.env`. Then start the backend with this instead:
 
-## Data flow
-
-```text
-React frontend (App.tsx)
-  -> GET /api/vehicles/{id}
-  -> FastAPI (main.py)
-  -> SQLAlchemy (service.py, models.py)
-  -> Complaint narratives in SQLite
-  -> patterns.py: explicit phrase rules + per-pattern ODI IDs
-  -> UI symptom cards -> click to filter source complaint records
+```bash
+AFTERBADGE_ENABLE_AI=true uvicorn app.main:app --reload
 ```
 
-Problem groups are computed from stored complaint descriptions when a vehicle
-is viewed. Saved AI runs and reviews use separate tables in the same database.
-By default, running from `backend/` uses `backend/autoinsight.db`.
+Keep your key and local database out of Git. Only send public complaint text to Gemini.
 
-## API
+## how it works
 
-- `GET /api/health`: health check
-- `GET /api/vehicles`: imported vehicle list
-- `GET /api/vehicles/{vehicle_id}`: vehicle details including `problem_patterns`
-- `GET /api/compare?left_id=1&right_id=2`: side-by-side component comparisons
-- `POST /api/vehicles/sync?make=ACURA&model=RDX&year=2012`: import/refresh NHTSA records (local development only)
+When you import a car, the backend pulls its complaints and recalls from NHTSA, cleans up the records, and saves them in SQLite with their original IDs. When you open a report, the app looks for specific phrases in the saved complaints. A group shows the number of matching reports, a quote from each match, and links back to the originals. A single complaint can show up in more than one group.
 
-Each `problem_patterns` entry includes the group name, distinct report count,
-matching ODI IDs, a quoted phrase for each report, and up to three examples.
-Open **Problem groups** to browse matches and follow links to the original
-NHTSA complaints. A report can appear in multiple groups for different
-symptoms. For example, a soft brake pedal and a pedal that sinks while braking
-both fit **Brake pedal loses pressure**.
+For Gemini, I kept the original NHTSA tags separate from the parts the AI identifies. If a complaint doesn't clearly point to a part, the AI can label it `unknown`. The app can also show **Needs review** when the result is uncertain. That label isn't an accuracy score.
 
-## Important limitations and safeguards
+- **Analyze with AI** saves a result or reuses one if the complaint and settings haven't changed.
+- **Run history** lets you open past results without calling Gemini. Use **Run again** for a fresh result and **Compare with** to see two runs side by side.
+- **Review this run** lets you fix a label or flag a symptom that was missed. You add a quote from the complaint so someone else can see why. The review gets saved separately, so the original AI output stays there.
 
-- This is not a vehicle safety rating, an actuarial failure probability, or
-  a substitute for a mechanic's pre-purchase inspection.
-- Complaint narratives are user-submitted and may include mistaken statements,
-  duplicates of real-world events, or phrases used in a different context.
-- The rule engine uses explicit phrases and may miss alternate wording or
-  incorrectly match a phrase in a quotation or hypothetical description.
-- A complaint can mention multiple components and match multiple patterns.
-- No matching phrase **does not** mean a vehicle is problem-free.
-- Model-level recall records do not say whether a particular VIN has an open
-  recall. Check that using NHTSA's official VIN lookup.
-- The POST sync endpoint is for local testing; authenticate or disable it
-  before public hosting. It has no production rate-limiting or job scheduler.
-- Avoid committing private .env files or local databases.
+Each AI run keeps the complaint, NHTSA tags, prompt, model, allowed labels, and results from when it ran. SQLite is at `backend/autoinsight.db` by default. The backend adds the tables it needs without replacing existing records. Older results that were only held in memory won't show up in the new history.
 
-## Next SWE milestones
+## a few API routes
 
-1. Add explicit phrase context and negation handling, better rule-coverage tests.
-2. Persist structured group assignments with provenance and incremental refreshes.
-3. Add pagination and full-text search over complaint narratives.
-4. Introduce backend sync jobs, retries, metrics, and a CI workflow.
+| Route | What it does |
+| --- | --- |
+| `GET /api/health` | Checks if the backend is running |
+| `GET /api/vehicles` | Lists the cars already imported |
+| `GET /api/vehicles/{vehicle_id}` | Gets a vehicle report, including `problem_patterns` |
+| `GET /api/compare?left_id=1&right_id=2` | Compares two saved vehicles |
+| `POST /api/vehicles/sync?make=ACURA&model=RDX&year=2012` | Imports or refreshes a car's records. For local development only |
 
-## Sources
+## tests and things to keep in mind
 
-- https://www.nhtsa.gov/nhtsa-datasets-and-apis
-- https://api.nhtsa.gov/complaints/complaintsByVehicle?make=acura&model=rdx&modelYear=2012
-- https://api.nhtsa.gov/recalls/recallsByVehicle?make=acura&model=rdx&modelYear=2012
+Run `python -m pytest -q` from `backend/`. The [labeled complaint examples](backend/tests/fixtures/complaint_cases.json) include five made-up cases and five excerpts from public reports. The tests check how the app handles the examples and saves results without needing Gemini. They don't tell you how accurate Gemini is in general.
 
-AfterBadge is not affiliated with NHTSA.
+These are reports from owners, so they can be wrong or describe the same issue more than once. The rules can miss a phrase or match it out of context. Finding no matches doesn't mean the car has no problems. For an open recall on a specific car, check its VIN with NHTSA. I'd still get a used car inspected before buying it.
 
+The import and AI routes are meant for a local setup. Add access controls before exposing the API publicly.
 
-## AI complaint test cases
+## what I want to work on next
 
-[The labeled test set](backend/tests/fixtures/complaint_cases.json) has five
-made-up complaints and five excerpts from public NHTSA reports. Each case
-lists the expected symptoms, quotes, and parts. The real cases include links
-to the source and preserve the original NHTSA tags.
+I want the phrase matching to handle more ways people describe the same issue, including when they say something *didn't* happen. I'd also like to save how problem groups were built, make the full complaints easier to search, and make large imports easier to run and retry.
 
-The analysis API returns `reported_components` from NHTSA and a separate
-`component` for each AI-found symptom. The AI uses `unknown` when the report
-does not point to a part. The labels describe what the owner reported.
+## where the data comes from
 
-Run `python -m pytest -q` from `backend/` to check the test cases and the
-API response without calling Gemini. The tests check how the app handles
-the labeled examples. They do not measure Gemini's accuracy.
+- [NHTSA datasets and APIs](https://www.nhtsa.gov/nhtsa-datasets-and-apis)
+- [Example complaints: 2012 Acura RDX](https://api.nhtsa.gov/complaints/complaintsByVehicle?make=acura&model=rdx&modelYear=2012)
+- [Example recalls: 2012 Acura RDX](https://api.nhtsa.gov/recalls/recallsByVehicle?make=acura&model=rdx&modelYear=2012)
 
-
-### Saved AI runs
-
-Open a complaint and select **Analyze with AI** to save a classification or reuse
-the latest result that matches the complaint and configuration. Select **Run
-history** to see past results without calling Gemini, **Run again** to save a
-fresh result, and **Compare with** to put two runs side by side. Each run keeps
-the original complaint, NHTSA tags, model, prompt, allowed labels, and reported
-symptoms at the time of analysis. Previous in-memory results are not recoverable.
-
-Runs are stored in the existing database. The backend creates the missing tables at
-startup without replacing existing records. Analysis and its history are for
-the local app; do not expose the API publicly without access controls.
-
-
-### Review an AI result
-
-In a saved run, open **Human review** to correct a label or flag a missed symptom.
-Copy a quote from the original complaint. Reviews stay with that run and never
-overwrite Gemini's output or the original report.
-
-**Needs review** appears when Gemini flags a result as uncertain or the report
-does not clearly identify a part. It is not a measured accuracy score. The
-labeled cases test that unclear parts get flagged and clear examples do not
-get flagged merely for differing from NHTSA's original component tags.
+AfterBadge is my own project and isn't affiliated with NHTSA.
