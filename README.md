@@ -1,30 +1,28 @@
 # AfterBadge — What the badge won't tell you
 
-**v0.3 · Full-stack automotive problem intelligence**
+**A full-stack app for exploring vehicle complaints and recalls**
 
-AfterBadge is an independent, educational SWE portfolio app. It helps users
-research owner-reported vehicle problems using public U.S. National Highway
-Traffic Safety Administration (NHTSA) complaint and recall data. It does not
-sell cars or generate unsupported reliability rankings.
+AfterBadge imports public U.S. National Highway Traffic Safety Administration
+(NHTSA) records so you can compare cars and trace recurring symptoms back to
+the reports that mention them. Built with React, TypeScript, FastAPI,
+SQLAlchemy, and SQLite.
 
-## What's working
+## What you can do
 
-- Search a year/make/model and import its complaints and recalls from NHTSA.
-- Normalize and store those records with stable IDs in SQLite (or PostgreSQL).
-- Explore NHTSA component categories and the full original complaint narratives.
-- Compare two saved vehicles side by side by complaint components and recalls.
-- **New in v0.3:** a conservative, transparent **phrase-based symptom explorer**:
-  groups consumer complaint narratives that explicitly mention engine stalls,
-  brake concerns, steering loss, unexpected acceleration, shifting, airbag
-  non-deployment, electrical failures, or overheating.
-- **New in v0.3:** click a group to filter the exact supporting complaint IDs,
-  review the original narratives, and open their official NHTSA source links.
-- Offline automated tests for normalization, comparisons, text matching,
-  grouping, and API integration.
+- **Garage:** Search by model year, make, and model, then import complaints and
+  recalls. Reopen recently viewed vehicle reports without fetching them again.
+- **Compare:** Compare two saved vehicles by reported components and recalls.
+- **Problem groups:** Browse recurring symptoms and open the exact supporting
+  complaint narratives and official NHTSA links. The phrase-based explorer
+  works without an AI key.
+- **Optional Gemini analysis:** Classify an individual complaint, compare
+  versioned runs, and flag uncertain results. Reviewer corrections stay
+  separate from the original output.
+- **Automated tests:** Exercise imports, comparison, symptom grouping, and
+  analysis history without calling Gemini.
 
-**This is deliberately rule-based, not a trained ML model.** A matching phrase
-is an allegation in a narrative, not proof of a defect. The rules are written
-in `backend/app/patterns.py`, so reviewers can understand and test them.
+An owner report is not proof of a defect. AfterBadge does not assign reliability
+or safety ratings.
 
 ## Run on macOS
 
@@ -47,17 +45,21 @@ Backend docs: http://127.0.0.1:8000/docs
 
 ```bash
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
 Open http://127.0.0.1:5173.
 
-For existing v0.2 users who have pushed GitHub already, **use
-`UPGRADING.md` and the smaller update ZIP** rather than replacing your
-Git-connected folder.
+### Enable Gemini (optional)
 
-## New v0.3 data flow
+Add `GEMINI_API_KEY=your_key_here` to the ignored `backend/.env` file and
+start the backend with `AFTERBADGE_ENABLE_AI=true uvicorn app.main:app --reload`.
+Garage, Compare, and the phrase-based problem groups do not need a key.
+Use only public complaint text with Gemini and keep your API key and local
+database out of Git.
+
+## Data flow
 
 ```text
 React frontend (App.tsx)
@@ -69,9 +71,9 @@ React frontend (App.tsx)
   -> UI symptom cards -> click to filter source complaint records
 ```
 
-There is **no schema migration** in v0.3. Groups are computed from already
-stored complaint descriptions when a vehicle is viewed. The SQLite default
-remains `backend/autoinsight.db` for compatibility with v0.2 installs.
+Problem groups are computed from stored complaint descriptions when a vehicle
+is viewed. Saved AI runs and reviews use separate tables in the same database.
+By default, running from `backend/` uses `backend/autoinsight.db`.
 
 ## API
 
@@ -134,3 +136,29 @@ does not point to a part. The labels describe what the owner reported.
 Run `python -m pytest -q` from `backend/` to check the test cases and the
 API response without calling Gemini. The tests check how the app handles
 the labeled examples. They do not measure Gemini's accuracy.
+
+
+### Saved AI runs
+
+Open a complaint and select **Analyze with AI** to save a classification or reuse
+the latest result that matches the complaint and configuration. Select **Run
+history** to see past results without calling Gemini, **Run again** to save a
+fresh result, and **Compare with** to put two runs side by side. Each run keeps
+the original complaint, NHTSA tags, model, prompt, allowed labels, and reported
+symptoms at the time of analysis. Previous in-memory results are not recoverable.
+
+Runs are stored in the existing database. The backend creates the missing tables at
+startup without replacing existing records. Analysis and its history are for
+the local app; do not expose the API publicly without access controls.
+
+
+### Review an AI result
+
+In a saved run, open **Human review** to correct a label or flag a missed symptom.
+Copy a quote from the original complaint. Reviews stay with that run and never
+overwrite Gemini's output or the original report.
+
+**Needs review** appears when Gemini flags a result as uncertain or the report
+does not clearly identify a part. It is not a measured accuracy score. The
+labeled cases test that unclear parts get flagged and clear examples do not
+get flagged merely for differing from NHTSA's original component tags.

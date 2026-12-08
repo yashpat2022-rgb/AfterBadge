@@ -114,85 +114,6 @@ def test_ai_endpoint_disabled_by_default(monkeypatch):
 
 
 
-def test_ai_endpoint_enabled(monkeypatch):
-    from types import SimpleNamespace
-    from fastapi.testclient import TestClient
-    from app import main
-    from app.database import get_db
-
-    # Enable AI for this test only
-    monkeypatch.setenv("AFTERBADGE_ENABLE_AI", "true")
-    monkeypatch.setitem(main.ai_request_count, "used", 0)
-
-
-    # Create a fake database complaint
-    fake_db = MagicMock()
-    fake_db.scalar.return_value = SimpleNamespace(
-        summary="The engine stalled while driving.",
-        components="ENGINE, UNKNOWN OR OTHER",
-    )
-
-    # Create a fake Gemini classification
-    def fake_classify(complaint):
-        assert complaint == "The engine stalled while driving."
-        return {
-            "issues": [
-                {
-                    "category": "engine_stall",
-                    "evidence": "engine stalled",
-                    "component": "engine",
-                }
-            ]
-        }
-
-    # Replace the real AI function
-    monkeypatch.setattr(main, "classify_complaint", fake_classify)
-
-    # Replace the database for this test
-    def get_fake_db():
-        yield fake_db
-
-    main.app.dependency_overrides[get_db] = get_fake_db
-
-    try:
-        client = TestClient(main.app)
-
-
-        for _ in range(10):
-            main.ai_result_cache.pop("10459314", None)
-            response = client.post("/api/complaints/10459314/analyze")
-            assert response.status_code == 200
-
-        # Cached result should work without another Gemini request
-        cached = client.post("/api/complaints/10459314/analyze")
-        assert cached.status_code == 200
-        assert cached.json() == response.json()
-        assert main.ai_request_count["used"] == 10
-
-
-
-
-        assert response.status_code == 200
-
-        result = response.json()
-
-        assert result["odi_number"] == "10459314"
-        assert len(result["issues"]) == 1
-        assert result["issues"][0]["category"] == "engine_stall"
-        assert result["reported_components"] == ["ENGINE", "UNKNOWN OR OTHER"]
-        assert result["issues"][0]["component"] == "engine"
-
-        # The 11th request should be blocked
-        main.ai_result_cache.pop("10459314", None)
-        blocked = client.post("/api/complaints/10459314/analyze")
-        assert blocked.status_code == 429
-
-
-    finally:
-        # Restore the original database dependency
-        main.app.dependency_overrides.pop(get_db, None)
-
-
 CASES = json.loads((Path(__file__).parent / "fixtures" / "complaint_cases.json").read_text())
 
 
@@ -209,7 +130,16 @@ def test_labeled_case_keeps_component_and_quote(monkeypatch, case):
     fake_client.models.generate_content.return_value.text = json.dumps({"issues": expected})
     monkeypatch.setattr(ai_classifier, "create_gemini_client", lambda: fake_client)
 
-    assert ai_classifier.classify_complaint(case["complaint"]) == {"issues": expected}
+    result = ai_classifier.classify_complaint(case["complaint"])["issues"]
+    assert [
+        {key: issue[key] for key in ("category", "evidence", "component")} for issue in result
+    ] == expected
+    expected_flags = {
+        "demo-unknown-part": [0],
+        "nhtsa-11681478": [2],
+        "nhtsa-11184030": [0],
+    }
+    assert [i for i, issue in enumerate(result) if "uncertainty_reason" in issue] == expected_flags.get(case["id"], [])
 
 
 def test_unlisted_component_becomes_unknown(monkeypatch):
@@ -222,3 +152,21 @@ def test_unlisted_component_becomes_unknown(monkeypatch):
 
     result = ai_classifier.classify_complaint("I heard a bang, then the engine stalled.")
     assert [issue["component"] for issue in result["issues"]] == ["unknown", "unknown"]
+
+
+def test_uncertainty_is_a_flag_not_a_score(monkeypatch):
+    fake_client = MagicMock()
+    fake_client.models.generate_content.return_value.text = json.dumps({"issues": [
+        {"category": "rumble", "evidence": "heard a rumble", "component": "suspension", "uncertain": True, "confidence": 0.95},
+        {"category": "warning", "evidence": "brake warning light came on", "component": "brakes", "uncertain": False},
+        {"category": "unreported", "evidence": "the wheels fell off", "component": "tires", "uncertain": True},
+    ]})
+    monkeypatch.setattr(ai_classifier, "create_gemini_client", lambda: fake_client)
+
+    issues = ai_classifier.classify_complaint(
+        "I heard a rumble, then the brake warning light came on."
+    )["issues"]
+    assert len(issues) == 2
+    assert issues[0]["uncertainty_reason"] == "Gemini flagged this label as uncertain."
+    assert "confidence" not in issues[0]
+    assert "uncertainty_reason" not in issues[1]

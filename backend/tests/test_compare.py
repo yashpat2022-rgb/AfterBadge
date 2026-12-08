@@ -72,3 +72,25 @@ def test_compare_api_success_and_errors():
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_saved_vehicle_summaries_include_independent_counts():
+    engine, left_id, right_id = build_test_database()
+
+    def test_db():
+        with Session(engine) as db:
+            yield db
+
+    app.dependency_overrides[get_db] = test_db
+    try:
+        response = TestClient(app).get("/api/vehicles")
+        assert response.status_code == 200
+        assert response.json() == [
+            {"id": right_id, "year": 2021, "make": "ACURA", "model": "RDX",
+             "complaint_count": 1, "recall_count": 0},
+            {"id": left_id, "year": 2012, "make": "ACURA", "model": "RDX",
+             "complaint_count": 2, "recall_count": 1},
+        ]
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+        engine.dispose()

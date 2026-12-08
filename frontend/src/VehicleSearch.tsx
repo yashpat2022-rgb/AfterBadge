@@ -70,7 +70,7 @@ export default function VehicleSearch({
     <>
       <form className="search-grid" onSubmit={onSearch}>
         <label>
-          YEAR
+          Year
           <select
             value={year}
             onChange={(event) => onChange({ year: event.target.value, make: "", model: "" })}
@@ -82,7 +82,7 @@ export default function VehicleSearch({
           </select>
         </label>
         <label>
-          MAKE
+          Make
           <select
             value={make}
             onChange={(event) => onChange({ year, make: event.target.value, model: "" })}
@@ -97,7 +97,7 @@ export default function VehicleSearch({
           </select>
         </label>
         <label>
-          MODEL
+          Model
           <select
             value={model}
             onChange={(event) => onChange({ year, make, model: event.target.value })}
@@ -116,7 +116,7 @@ export default function VehicleSearch({
         </button>
       </form>
       <p className="hint">
-        NHTSA may list reports under the trim or the model family, such as 330I or 3 SERIES.
+        Can’t find a trim? Try the model family, such as BMW 3 Series.
       </p>
       {(hasError || incomplete) && (
         <div className="vehicle-options-notice" role="status">
