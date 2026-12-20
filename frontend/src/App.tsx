@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import AiComplaintAnalysis from "./AiComplaintAnalysis";
 import VehicleSearch from "./VehicleSearch";
 import GarageStartup from "./GarageStartup";
@@ -130,6 +130,17 @@ export default function App() {
   const [comparison, setComparison] = useState<Comparison | null>(null);
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const [comparisonError, setComparisonError] = useState("");
+  const comparisonRequest = useRef<AbortController | null>(null);
+
+  function resetComparison() {
+    comparisonRequest.current?.abort();
+    comparisonRequest.current = null;
+    setComparison(null);
+    setComparisonLoading(false);
+    setComparisonError("");
+  }
+
+  useEffect(() => () => comparisonRequest.current?.abort(), []);
 
   function navigate(next: View) {
     setView(next);
@@ -155,8 +166,7 @@ export default function App() {
     if (selected === leftId || selected === rightId || comparisonLoading) return;
     if (!leftId) setLeftId(selected);
     else setRightId(selected);
-    setComparison(null);
-    setComparisonError("");
+    resetComparison();
   }
 
   function remember(id: number) {
@@ -208,8 +218,7 @@ export default function App() {
       const selected = String(id);
       setLeftId(selected);
       if (rightId === selected) setRightId("");
-      setComparison(null);
-      setComparisonError("");
+      resetComparison();
     }
     navigate("compare");
   }
@@ -261,7 +270,7 @@ export default function App() {
       setHistory((previous) => [
         data, ...previous.filter((item) => item.id !== data.id),
       ].map(({ id, make, model, year, complaint_count, recall_count }) => ({ id, make, model, year, complaint_count, recall_count })));
-      setComparison(null);
+      resetComparison();
       setTab("problems");
       setComponentFilter("ALL");
       setPatternFilter(null);
@@ -281,13 +290,17 @@ export default function App() {
       setComparisonError("Choose two different saved vehicles.");
       return;
     }
+    comparisonRequest.current?.abort();
+    const request = new AbortController();
+    comparisonRequest.current = request;
+    setComparison(null);
     setComparisonLoading(true);
     try {
       const params = new URLSearchParams({
         left_id: leftId,
         right_id: rightId,
       });
-      const response = await fetch(`/api/compare?${params}`);
+      const response = await fetch(`/api/compare?${params}`, { signal: request.signal });
       if (!response.ok) {
         let detail = "Could not compare these vehicles.";
         try {
@@ -297,12 +310,19 @@ export default function App() {
         }
         throw new Error(detail);
       }
-      setComparison(await response.json());
+      const result: Comparison = await response.json();
+      if (comparisonRequest.current === request && !request.signal.aborted) {
+        setComparison(result);
+      }
     } catch (e) {
-      setComparison(null);
-      setComparisonError(e instanceof Error ? e.message : "Comparison failed.");
+      if (comparisonRequest.current === request && !request.signal.aborted) {
+        setComparisonError(e instanceof Error ? e.message : "Comparison failed.");
+      }
     } finally {
-      setComparisonLoading(false);
+      if (comparisonRequest.current === request) {
+        comparisonRequest.current = null;
+        if (!request.signal.aborted) setComparisonLoading(false);
+      }
     }
   }
 
@@ -382,7 +402,7 @@ export default function App() {
                 value={leftId}
                 onChange={(e) => {
                   setLeftId(e.target.value);
-                  setComparison(null);
+                  resetComparison();
                 }}
                 required
               >
@@ -400,7 +420,7 @@ export default function App() {
                 value={rightId}
                 onChange={(e) => {
                   setRightId(e.target.value);
-                  setComparison(null);
+                  resetComparison();
                 }}
                 required
               >
