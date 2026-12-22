@@ -519,10 +519,11 @@ export default function App() {
                 <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 4v16" strokeLinecap="round"/>
               </svg>
             </button>
-            <button type="button" aria-label="Find a vehicle" title="Find a vehicle" onClick={findVehicle}>
+            <button type="button" className="find-vehicle-action" onClick={findVehicle}>
               <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
                 <path d="M10 3v14M3 10h14" strokeLinecap="round"/>
               </svg>
+              Find a vehicle
             </button>
           </div>
           <button type="button" className="logo" onClick={() => openGaragePane("overview")} aria-label="AfterBadge home">

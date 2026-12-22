@@ -700,7 +700,12 @@ a { color: var(--accent); text-underline-offset: .2em; }
 }
 .garage-tools button:hover, .drawer-heading button:hover { background: #303236; color: var(--ink); }
 .garage-tools button[aria-expanded="true"] { background: #372a24; color: var(--accent); }
-.garage-tools button:last-child { color: var(--accent); }
+.garage-tools .find-vehicle-action {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  width: auto; padding: 0 12px; background: var(--primary); color: #241711;
+  font-size: 13px; font-weight: 650; border-radius: 6px;
+}
+.garage-tools .find-vehicle-action:hover { background: #e3a787; color: #241711; }
 .drawer-heading { justify-content: space-between; }
 .drawer-heading button { font-size: 24px; }
 #garage-drawer {
@@ -725,12 +730,27 @@ a { color: var(--accent); text-underline-offset: .2em; }
   .garage-main { transition: padding-left var(--slide); }
   .garage-tools button { transition: background-color 150ms, color 150ms; }
 }
-@media (max-width: 540px) {
+@media (max-width: 600px) {
   .header.wrap { padding-inline: 8px; gap: 10px; }
   .garage-tools { padding-right: 6px; margin-right: 0; gap: 0; }
   .app-nav { gap: 6px; }
 }
 @media (max-width: 440px) {
   .page { --header-size: 55px; }
+}
+@media (max-width: 500px) {
   .logo span:last-child { display: none; }
+}
+
+@media (max-width: 420px) {
+  .header.wrap { gap: 5px; padding-inline: 5px; }
+  .garage-tools { padding-right: 4px; }
+  .garage-tools .find-vehicle-action { padding-inline: 8px; gap: 3px; }
+  .app-nav { gap: 2px; }
+}
+@media (max-width: 380px) {
+  .page { --header-size: 91px; }
+  .header.wrap { display: grid; grid-template-columns: auto 1fr; grid-template-rows: 50px 40px; gap: 0 10px; }
+  .logo span:last-child { display: inline; }
+  .app-nav { grid-column: 1 / -1; justify-content: center; gap: 24px; }
 }
