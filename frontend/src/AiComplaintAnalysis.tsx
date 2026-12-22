@@ -36,7 +36,8 @@ function RunDetails({ run, path, onReview }: {
                   <span className="ai-part-tag">{component === "unknown" ? "Part unknown" : component.replace(/_/g, " ")}</span>
                 </div>
                 <blockquote>“{evidence}”</blockquote>
-                {reason && <p className="ai-uncertain"><span>Needs review</span> {reason}</p>}
+                {reason ? <p className="ai-uncertain"><span>Low confidence</span> {reason}</p>
+                  : <p className="ai-analysis-note">No uncertainty flagged. Check the quote before relying on this label.</p>}
               </li>
             );
           })}

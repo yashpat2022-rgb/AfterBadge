@@ -89,3 +89,15 @@ I want the phrase matching to handle more ways people describe the same issue, i
 - [Example recalls: 2012 Acura RDX](https://api.nhtsa.gov/recalls/recallsByVehicle?make=acura&model=rdx&modelYear=2012)
 
 AfterBadge is my own project and isn't affiliated with NHTSA.
+
+## Report tools
+
+Open a saved car and choose **Problem groups** for the mileage breakdown. Select a range to see the original complaints. The app looks for explicit mileage in the text and skips conflicting readings. These are mentions, not verified failure mileages. Search complaints by words, part labels or ODI number. Compare uses each car’s own complaint count as the denominator.
+
+**Copy summary link** creates a snapshot of totals, top groups, categories, mileage bands and sample public record IDs. It leaves out full complaints, reviews and AI history. Anyone with the link can read or edit its values. Check NHTSA for current records. **Save PDF** opens the browser print dialog. Choose Save as PDF.
+
+## Check predictions
+
+From backend with the project environment active, run `python evaluate.py --live` to send the ten labeled fixture texts to Gemini. This uses API quota. The command prints expected and predicted labels, exact matches, part precision and recall. Repeated labels count separately. A different name for the same symptom fails the strict name check. Review the quotes before interpreting the results.
+
+From the project root with Node 22.18+ run `node --test frontend/tests/*.mjs` to test the report tools. From backend, `python -m pytest -q` tests the API and scoring without a Gemini key.

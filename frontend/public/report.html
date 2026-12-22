@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AfterBadge | Vehicle summary</title>
+<style>
+*{box-sizing:border-box}body{font:15px/1.5 system-ui;color:#252627;background:#efede8;margin:0}
+main{margin:28px auto;background:white;max-width:780px;padding:clamp(20px,5vw,52px);overflow-wrap:anywhere;border-top:5px solid #ae6540}
+header,.row{display:flex;justify-content:space-between;gap:16px;align-items:center}
+header{font-weight:700;color:#84421f}button{background:#252627;color:white;border:0;padding:10px 16px;border-radius:8px;cursor:pointer;font:inherit}
+h1{font-size:clamp(24px,5vw,34px);line-height:1.15;margin:24px 0 10px}h2{font-size:16px;margin:24px 0 6px}
+.row{border-bottom:1px solid #ddd;padding:5px 0;font-size:14px;break-inside:avoid}
+p{font-size:14px;color:#575757}a{color:#814322;text-underline-offset:3px}
+@media print{body{background:white}main{padding:0;margin:0;max-width:none}button{display:none}h2{margin-top:12px}.row{font-size:11px;padding:3px 0}p{font-size:11px}h1{font-size:24px}}
+</style>
+<main><header>AfterBadge <button hidden>Print / Save PDF</button></header><div id="report"></div></main>
+<script>
+const root=document.getElementById("report"), button=document.querySelector("button");
+function add(tag,text,parent=root){
+  const el=document.createElement(tag);el.textContent=text;parent.append(el);return el;
+}
+function row(name,value,url){
+  const el=add("div","");el.className="row";
+  const title=add(url?"a":"span",name,el);
+  if(url)title.href=url;
+  add("strong",value,el);
+}
+function render(){
+  root.replaceChildren();button.hidden=true;
+  try{
+    const d=JSON.parse(decodeURIComponent(location.hash.slice(1)));
+    const count=n=>Number.isSafeInteger(n)&&n>=0;
+    if(d.v!==1 || typeof d.car!=="string" || !count(d.complaints)||!count(d.recalls)||d.miles.length!==5||!d.miles.every(count))throw Error();
+    document.title="AfterBadge | "+d.car;
+    add("h1",d.car);
+    add("p",d.sample?"Sample data for the AfterBadge demo.":"Shared snapshot · Values come from the link and may have been edited. Check NHTSA for current records."+(d.date?" Synced "+new Date(d.date).toLocaleDateString()+".":""));
+    row("Owner complaints",d.complaints);row("Recall campaigns",d.recalls);
+    if(d.issues.length)add("h2","Reported problems · up to five groups");
+    for(const [name,n,id] of d.issues.slice(0,5)) row(name,n,!d.sample&&/^\d+$/.test(id)?"https://api.nhtsa.gov/complaints/odinumber?odinumber="+id:null);
+    if(d.parts.length)add("h2","Most reported parts");
+    for(const [name,n] of d.parts.slice(0,5))row(name,n);
+    if(d.miles.some(Boolean)){
+      add("h2","Mileage mentioned in complaints");
+      d.miles.forEach((n,i)=>row(["Under 25k","25k to <50k","50k to <75k","75k to <100k","100k+"][i]+" mi",n));
+    }
+    if(d.campaigns.length)add("h2","Recall campaigns · up to five");
+    for(const [name,id] of d.campaigns.slice(0,5))row(name||"Recall",id,d.sample?null:"https://api.nhtsa.gov/recalls/campaignNumber?campaignNumber="+encodeURIComponent(id));
+    add("p","One complaint can mention several parts. These counts describe owner reports and cannot establish failure rates or diagnoses.");
+    button.hidden=false;
+    if(location.search==="?print=1")setTimeout(()=>window.print(),250);
+  }catch{
+    root.replaceChildren();add("h1","Open a shared report");add("p","Copy the full summary link from a vehicle report, including everything after the #.");
+    add("a","Try the demo").href="/#demo";
+  }
+}
+button.onclick=()=>window.print();window.onhashchange=render;render();
+</script></html>

@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { bands, compareText, groupMiles, matches } from "./insights";
+import { Mileage, ReportActions } from "./ReportTools";
+import { useMemo, useEffect, useRef, useState } from "react";
 import AiComplaintAnalysis from "./AiComplaintAnalysis";
 import VehicleSearch from "./VehicleSearch";
 import GarageStartup from "./GarageStartup";
@@ -129,6 +131,9 @@ export default function App() {
   const [garageAttempt, setGarageAttempt] = useState(0);
   const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("problems");
+  const [query,setQuery] = useState("");
+  const [range,setRange] = useState<number|null>(null);
+  const groups = useMemo(() => groupMiles(vehicle?.complaints ?? []), [vehicle]);
   const [componentFilter, setComponentFilter] = useState("ALL");
   const [patternFilter, setPatternFilter] = useState<string | null>(null);
   const [focusedComplaint, setFocusedComplaint] = useState<string | null>(null);
@@ -199,6 +204,8 @@ export default function App() {
   }
 
   function clearComplaintFilters() {
+    setQuery("");
+    setRange(null);
     setComponentFilter("ALL");
     setPatternFilter(null);
     setFocusedComplaint(null);
@@ -281,6 +288,8 @@ export default function App() {
 
   function openReportSection(next: Tab, filter?: { pattern?: string; complaint?: string }) {
     setTab(next);
+    setQuery("");
+    setRange(null);
     setComponentFilter("ALL");
     setPatternFilter(filter?.pattern ?? null);
     setFocusedComplaint(filter?.complaint ?? null);
@@ -424,7 +433,7 @@ export default function App() {
 
   useEffect(() => {
     setComplaintLimit(COMPLAINT_PAGE_SIZE);
-  }, [vehicle?.id, componentFilter, patternFilter, focusedComplaint]);
+  }, [vehicle?.id, query, range, componentFilter, patternFilter, focusedComplaint]);
 
   useEffect(() => {
     if (view === "garage" && garagePane === "report" && tab === "complaints" && (patternFilter || focusedComplaint)) {
@@ -440,6 +449,8 @@ export default function App() {
     : null;
   const complaints = (vehicle?.complaints ?? []).filter(
     (c) =>
+      (range === null || groups[range].has(c.odi_number)) &&
+      (!query || matches(c,query)) &&
       (componentFilter === "ALL" || c.components.includes(componentFilter)) &&
       (!patternIds || patternIds.has(c.odi_number)) &&
       (!focusedComplaint || c.odi_number === focusedComplaint),
@@ -456,7 +467,7 @@ export default function App() {
       });
     }
   }
-  const hasComplaintFilters = componentFilter !== "ALL" || Boolean(patternFilter || focusedComplaint);
+  const hasComplaintFilters = range !== null || !!query || componentFilter !== "ALL" || Boolean(patternFilter || focusedComplaint);
   const pendingVehicle = history.find((entry) => entry.id === pendingVehicleId);
   const selectedVehicle = history.find((entry) => entry.id === selectedVehicleId);
   const maxCount = Math.max(
@@ -583,6 +594,7 @@ export default function App() {
             aria-label="Comparison results"
           >
             <h2 className="section-heading">Comparison results</h2>
+            <p className="compare-insight">{compareText(comparison)} These shares describe complaints, not failure rates.</p>
             <div className="comparison-summary-grid">
               {[comparison.left, comparison.right].map((v, i) => (
                 <div className="comparison-summary" key={v.id}>
@@ -690,6 +702,7 @@ export default function App() {
               <div>
                 <div className="micro-label">Vehicle report</div>
                 <h1>{vehicleTitle(vehicle)}</h1>
+                <ReportActions key={vehicle.id} vehicle={vehicle} groups={groups} />
               </div>
               <div className="report-refresh">
                 <div className="fresh"><span>Last synced</span><strong>{formatSyncDate(vehicle.last_synced_at)}</strong></div>
@@ -788,6 +801,8 @@ export default function App() {
                               setFocusedComplaint(null);
                               setSelectedComplaintId(null);
                               setPatternFilter(p.key);
+                              setQuery("");
+                              setRange(null);
                               setComponentFilter("ALL");
                               setTab("complaints");
                             }}
@@ -799,6 +814,10 @@ export default function App() {
                     </div>
                   )}
                 </div>
+                <Mileage vehicle={vehicle} groups={groups} onSelect={index => {
+                  openReportSection("complaints");
+                  setRange(index);
+                }} />
                 <div className="content-card">
                   <div className="card-heading">
                     <h3>Reported component categories</h3>
@@ -816,6 +835,8 @@ export default function App() {
                           key={s.name}
                           className="barrow"
                           onClick={() => {
+                            setQuery("");
+                            setRange(null);
                             setComponentFilter(s.name);
                             setSelectedComplaintId(null);
                             setPatternFilter(null);
@@ -851,13 +872,15 @@ export default function App() {
                     {vehicle.top_components.map((stat) => <option key={stat.name}>{stat.name}</option>)}
                   </select>
                 </div>
+                <input className="report-search" type="search" aria-label="Search complaints" placeholder="Search by keyword, part or ODI number" value={query}
+                  onChange={e => { setQuery(e.target.value); setSelectedComplaintId(null); setFocusedComplaint(null); }} />
                 {hasComplaintFilters && (
                   <div className="filter-chip">
-                    <span>{focusedComplaint ? `ODI #${focusedComplaint}` : selectedPattern ? selectedPattern.title : componentFilter}</span>
+                    <span>{focusedComplaint ? `ODI #${focusedComplaint}` : selectedPattern ? selectedPattern.title : range !== null ? bands[range]+" mi" : componentFilter !== "ALL" ? componentFilter : "Search results"}</span>
                     <button type="button" onClick={clearComplaintFilters}>Show all complaints</button>
                   </div>
                 )}
-                <p className="muted complaint-count">{complaints.length} matching {complaints.length === 1 ? "complaint" : "complaints"} · Consumer reports, not verified defects.</p>
+                <p aria-live="polite" className="muted complaint-count">{complaints.length} matching {complaints.length === 1 ? "complaint" : "complaints"} · Consumer reports, not verified defects.</p>
                 {complaints.length === 0 ? (
                   <div className="complaint-empty">
                     <h4>{vehicle.complaint_count === 0 ? "No complaints returned" : "No complaints match these filters"}</h4>
