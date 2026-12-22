@@ -642,8 +642,8 @@ export default function App() {
                     <thead>
                       <tr>
                         <th scope="col">Component</th>
-                        <th scope="col">Vehicle A reports</th>
-                        <th scope="col">Vehicle B reports</th>
+                        <th scope="col">{vehicleTitle(comparison.left)}</th>
+                        <th scope="col">{vehicleTitle(comparison.right)}</th>
                       </tr>
                     </thead>
                     <tbody>
