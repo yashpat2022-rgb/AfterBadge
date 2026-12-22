@@ -475,6 +475,7 @@ export default function App() {
     ...(vehicle?.top_components.map((c) => c.count) ?? []),
   );
 
+  const drawer = useRef<HTMLDialogElement>(null);
   const garageVehicles = sortSaved(history, recent);
 
   return (
@@ -493,18 +494,38 @@ export default function App() {
             <button type="button" aria-current={view === "compare" ? "page" : undefined}
               onClick={() => openCompare()}>Compare</button>
           </nav>
-          <a className="header-source" href="https://www.nhtsa.gov/nhtsa-datasets-and-apis"
-            target="_blank" rel="noopener noreferrer">NHTSA data ↗</a>
+          <div className="garage-tools">
+            <button type="button" aria-haspopup="dialog" aria-controls="garage-drawer"
+              aria-label="Saved vehicles" title="Saved vehicles" onClick={() => drawer.current?.showModal()}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 4v16M6 9h1M6 12h1" strokeLinecap="round"/>
+              </svg>
+              <span>Saved vehicles</span>
+            </button>
+            <button type="button" aria-label="Find a vehicle" title="Find a vehicle" onClick={findVehicle}>
+              <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M10 3v14M3 10h14" strokeLinecap="round"/>
+              </svg>
+              <span>Find a vehicle</span>
+            </button>
+          </div>
         </div>
       </header>
 
       <main className="garage-main" id="main" tabIndex={-1}>
         <div className="garage">
-          <GarageSidebar vehicles={garageVehicles} selectedId={selectedVehicleId ?? undefined}
-            compareSlots={view === "compare" ? { left: leftId, right: rightId } : undefined}
-            loading={initialLoading} pendingId={pendingVehicleId ?? undefined}
-            notice={backgroundNotice} onDismissNotice={() => setBackgroundNotice("")} onSelect={selectFromSidebar}
-            onFind={findVehicle} onCompare={() => openCompare()} />
+          <dialog ref={drawer} id="garage-drawer" aria-labelledby="garage-heading"
+            onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+            <GarageSidebar vehicles={garageVehicles} selectedId={selectedVehicleId ?? undefined}
+              compareSlots={view === "compare" ? { left: leftId, right: rightId } : undefined}
+              loading={initialLoading} pendingId={pendingVehicleId ?? undefined}
+              onClose={() => drawer.current?.close()}
+              onSelect={id => { drawer.current?.close(); selectFromSidebar(id); }}
+              onFind={() => { drawer.current?.close(); findVehicle(); }}
+              onCompare={() => { drawer.current?.close(); openCompare(); }} />
+          </dialog>
+          {backgroundNotice && <div className="garage-notice"><p role="status">{backgroundNotice}</p>
+            <button type="button" aria-label="Dismiss update" onClick={() => setBackgroundNotice("")}>×</button></div>}
 
           {view === "compare" ? (
             <div className="garage-detail garage-inner pane-enter" key="compare">

@@ -142,28 +142,28 @@ export default function Garage({
 
 
 export function GarageSidebar({
-  vehicles, selectedId, compareSlots, loading, pendingId, notice, onDismissNotice, onSelect, onFind, onCompare,
+  vehicles, selectedId, compareSlots, loading, pendingId, onClose, onSelect, onFind, onCompare,
 }: {
   vehicles: SavedVehicle[];
   selectedId?: number;
   compareSlots?: { left: string; right: string };
   loading: boolean;
   pendingId?: number;
-  notice?: string;
-  onDismissNotice: () => void;
+  onClose: () => void;
   onSelect: (id: number) => void;
   onFind: () => void;
   onCompare: () => void;
 }) {
   return (
     <aside className="garage-sidebar" aria-labelledby="garage-heading">
-        <h2 id="garage-heading">Your garage</h2>
+        <div className="drawer-heading">
+          <h2 id="garage-heading">Your garage</h2>
+          <button type="button" onClick={onClose} aria-label="Close garage">×</button>
+        </div>
         <p className="garage-count">{counted(vehicles.length, "saved vehicle")}</p>
         <button type="button" className="garage-find" onClick={onFind}>+ Find a vehicle</button>
-        {notice && <div className="garage-notice"><p role="status">{notice}</p><button type="button" aria-label="Dismiss update" onClick={onDismissNotice}>×</button></div>}
         {vehicles.length > 0 && (
           <nav className="garage-saved" aria-label="Saved vehicles">
-            <h3>Saved vehicles</h3>
             <ul>
               {vehicles.map((entry) => {
                 const slot = compareSlots ? compareSlots.left === String(entry.id) ? "A" : compareSlots.right === String(entry.id) ? "B" : null : null;
