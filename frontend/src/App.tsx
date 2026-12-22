@@ -546,7 +546,6 @@ export default function App() {
           loading={initialLoading} pendingId={pendingVehicleId ?? undefined}
           onClose={closeDrawer}
           onSelect={id => { closeDrawer(); selectFromSidebar(id); }}
-          onFind={() => { closeDrawer(); findVehicle(); }}
           onCompare={() => { closeDrawer(); openCompare(); }} />
       </div>
       <main ref={reportArea} className="garage-main" id="main" tabIndex={-1}>

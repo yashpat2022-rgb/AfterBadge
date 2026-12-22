@@ -142,7 +142,7 @@ export default function Garage({
 
 
 export function GarageSidebar({
-  vehicles, selectedId, compareSlots, loading, pendingId, onClose, onSelect, onFind, onCompare,
+  vehicles, selectedId, compareSlots, loading, pendingId, onClose, onSelect, onCompare,
 }: {
   vehicles: SavedVehicle[];
   selectedId?: number;
@@ -151,7 +151,6 @@ export function GarageSidebar({
   pendingId?: number;
   onClose: () => void;
   onSelect: (id: number) => void;
-  onFind: () => void;
   onCompare: () => void;
 }) {
   return (
@@ -161,7 +160,6 @@ export function GarageSidebar({
           <button type="button" onClick={onClose} aria-label="Close garage">×</button>
         </div>
         <p className="garage-count">{counted(vehicles.length, "saved vehicle")}</p>
-        <button type="button" className="garage-find" onClick={onFind}>+ Find a vehicle</button>
         {vehicles.length > 0 && (
           <nav className="garage-saved" aria-label="Saved vehicles">
             <ul>
