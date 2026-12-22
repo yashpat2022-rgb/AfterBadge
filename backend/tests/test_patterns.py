@@ -26,6 +26,41 @@ def test_case_insensitive_and_no_substring_false_match():
     assert matched_phrases("engineering review and shifting schedule") == {}
 
 
+def test_explicitly_denied_symptoms_do_not_create_groups():
+    assert matched_phrases("There was no loss of power.") == {}
+    assert matched_phrases("There was no engine oil leak.") == {}
+    assert matched_phrases("The mechanic found no evidence of an oil leak.") == {}
+    assert matched_phrases("Loss of power was ruled out. Oil leak was not detected.") == {}
+    assert matched_phrases("I never experienced hard shifting.") == {}
+    assert matched_phrases("There was no oil leaking from the engine.") == {}
+    assert matched_phrases("No loss of power or engine oil leak.") == {}
+    assert matched_phrases("Oil leaking from the engine was not detected.") == {}
+
+
+def test_denials_do_not_hide_later_affirmative_reports_or_explicit_failures():
+    assert matched_phrases("There was no loss of power yesterday. Today I experienced loss of power.") == {
+        "engine_stall": "loss of power",
+    }
+    assert matched_phrases("No warning before the engine stalled.") == {"engine_stall": "engine stalled"}
+    assert matched_phrases("No loss of power, but the engine was overheating.") == {
+        "overheating": "engine was overheating",
+    }
+    assert matched_phrases("Not only loss of power but an oil leak.") == {
+        "engine_stall": "loss of power",
+        "engine_oil_leak": "oil leak",
+    }
+    assert matched_phrases("An oil leak was not detected until I went to the mechanic.") == {
+        "engine_oil_leak": "oil leak",
+    }
+    assert matched_phrases("The airbags did not deploy and the brakes would not stop the car.") == {
+        "airbag": "airbags did not deploy",
+        "braking": "brakes would not stop the car",
+    }
+    assert matched_phrases("The transmission would not shift.") == {
+        "transmission": "transmission would not shift",
+    }
+
+
 def test_groups_one_complaint_once_per_pattern_and_links_source():
     complaints = [
         Complaint(odi_number="1001", summary="Engine stalled. Engine stalled again.", components="ENGINE"),
@@ -89,7 +124,11 @@ def test_api_returns_pattern_evidence_from_existing_database():
         db.add(car)
         db.flush()
         car_id = car.id
-        db.add(Complaint(vehicle_id=car_id, odi_number="54321", summary="The airbag did not deploy", components="AIR BAGS"))
+        db.add_all([
+            Complaint(vehicle_id=car_id, odi_number="54321", summary="The airbag did not deploy", components="AIR BAGS"),
+            Complaint(vehicle_id=car_id, odi_number="54322", summary="There was no loss of power or damage.", components="ENGINE"),
+            Complaint(vehicle_id=car_id, odi_number="54323", summary="There was no engine oil leak.", components="ENGINE"),
+        ])
         db.commit()
 
     def test_db():
@@ -101,6 +140,7 @@ def test_api_returns_pattern_evidence_from_existing_database():
         result = TestClient(app).get(f"/api/vehicles/{car_id}")
         assert result.status_code == 200
         body = result.json()
+        assert len(body["problem_patterns"]) == 1
         assert body["problem_patterns"][0]["key"] == "airbag"
         assert body["problem_patterns"][0]["count"] == 1
         assert body["problem_patterns"][0]["examples"][0]["odi_number"] == "54321"

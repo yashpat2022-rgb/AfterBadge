@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { groupMakes } from "./makeGroups";
 import type { FormEvent } from "react";
 
 export type VehicleSelection = { year: string; make: string; model: string };
@@ -17,12 +18,20 @@ type OptionResult = {
   incomplete: boolean;
 };
 
+const optionCache = new Map<string, { options: string[]; expires: number }>();
+const OPTION_CACHE_MS = 15 * 60 * 1000;
+
 function useVehicleOptions(url: string | null, attempt: number) {
   const [result, setResult] = useState<OptionResult | null>(null);
   const key = url === null ? "" : url + "#" + attempt;
 
   useEffect(() => {
     if (url === null) return;
+    const cached = optionCache.get(url);
+    if (attempt === 0 && cached && cached.expires > Date.now()) {
+      setResult({ key, options: cached.options, error: false, incomplete: false });
+      return;
+    }
     const controller = new AbortController();
 
     async function load(requestUrl: string) {
@@ -31,7 +40,12 @@ function useVehicleOptions(url: string | null, attempt: number) {
         if (!response.ok) throw new Error("Could not load vehicle options.");
         const data = await response.json();
         if (!controller.signal.aborted) {
-          setResult({ key, options: data.options, error: false, incomplete: data.incomplete === true });
+          const options = Array.isArray(data.options) ? data.options.filter((value: unknown): value is string => typeof value === "string") : [];
+          if (data.incomplete !== true && options.length > 0) {
+            optionCache.set(requestUrl, { options, expires: Date.now() + OPTION_CACHE_MS });
+            if (optionCache.size > 120) optionCache.delete(optionCache.keys().next().value!);
+          }
+          setResult({ key, options, error: false, incomplete: data.incomplete === true });
         }
       } catch {
         if (!controller.signal.aborted) {
@@ -45,6 +59,8 @@ function useVehicleOptions(url: string | null, attempt: number) {
   }, [key, url]);
 
   if (url !== null && result?.key === key) return { ...result, loading: false };
+  const cached = url && attempt === 0 ? optionCache.get(url) : undefined;
+  if (cached && cached.expires > Date.now()) return { options: cached.options, error: false, incomplete: false, loading: false };
   return { options: [], error: false, incomplete: false, loading: url !== null };
 }
 
@@ -93,7 +109,11 @@ export default function VehicleSearch({
               {!year ? "Choose a year first" : makes.loading ? "Loading makes…" :
                 makes.options.length || make ? "Choose a make" : "No makes available"}
             </option>
-            {includeSelection(makes.options, make).map((option) => <option key={option}>{option}</option>)}
+            {groupMakes(makes.options, make).map(group => (
+              <optgroup key={group.label} label={group.label}>
+                {group.makes.map(option => <option key={option}>{option}</option>)}
+              </optgroup>
+            ))}
           </select>
         </label>
         <label>
@@ -116,7 +136,7 @@ export default function VehicleSearch({
         </button>
       </form>
       <p className="hint">
-        Can’t find a trim? Try the model family, such as BMW 3 Series.
+        Saved vehicle searches open the existing report. To fetch fresh NHTSA data, use Refresh reports. Can’t find a trim? Try the model family, such as BMW 3 Series.
       </p>
       {(hasError || incomplete) && (
         <div className="vehicle-options-notice" role="status">

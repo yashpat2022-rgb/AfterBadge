@@ -8,6 +8,16 @@ from .nhtsa import fetch_vehicle_data
 from .patterns import group_complaints
 
 
+def utc_timestamp(timestamp: datetime | None) -> str | None:
+    """Serialize stored UTC timestamps consistently, including SQLite's naive values."""
+    if timestamp is None:
+        return None
+    if timestamp.tzinfo is None:
+        # SQLite drops the offset even though syncs and AI runs store UTC.
+        timestamp = timestamp.replace(tzinfo=timezone.utc)
+    return timestamp.astimezone(timezone.utc).isoformat()
+
+
 def normalize_name(value: str) -> str:
     return " ".join(value.upper().split())
 
@@ -76,7 +86,7 @@ def vehicle_details(db: Session, vehicle: Vehicle) -> dict:
         "make": vehicle.make,
         "model": vehicle.model,
         "year": vehicle.year,
-        "last_synced_at": vehicle.last_synced_at.isoformat() if vehicle.last_synced_at else None,
+        "last_synced_at": utc_timestamp(vehicle.last_synced_at),
         "complaint_count": len(complaints),
         "recall_count": len(recalls),
         "top_components": [{"name": name, "count": total} for name, total in count.most_common()],
@@ -151,7 +161,7 @@ def compare_vehicles(db: Session, left: Vehicle, right: Vehicle) -> dict:
             "year": vehicle.year,
             "complaint_count": complaint_totals[vehicle.id],
             "recall_count": recall_totals.get(vehicle.id, 0),
-            "last_synced_at": vehicle.last_synced_at.isoformat() if vehicle.last_synced_at else None,
+            "last_synced_at": utc_timestamp(vehicle.last_synced_at),
         }
 
     return {

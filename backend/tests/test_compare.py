@@ -1,4 +1,6 @@
 """Tests for side-by-side comparisons using a temporary in-memory database."""
+from datetime import datetime, timezone
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -71,6 +73,35 @@ def test_compare_api_success_and_errors():
         assert missing.status_code == 404
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_vehicle_and_compare_api_agree_on_utc_timestamp_after_sqlite_roundtrip():
+    engine, left_id, right_id = build_test_database()
+    expected = "2026-12-22T03:30:00+00:00"
+    try:
+        with Session(engine) as db:
+            vehicle = db.get(Vehicle, left_id)
+            vehicle.last_synced_at = datetime(2026, 12, 22, 3, 30, tzinfo=timezone.utc)
+            db.commit()
+            # The stored value loses its offset under SQLite.
+            assert vehicle.last_synced_at.tzinfo is None
+
+        def test_db():
+            with Session(engine) as db:
+                yield db
+
+        app.dependency_overrides[get_db] = test_db
+        client = TestClient(app)
+        details = client.get(f"/api/vehicles/{left_id}")
+        assert details.status_code == 200
+        assert details.json()["last_synced_at"] == expected
+        compared = client.get("/api/compare", params={"left_id": left_id, "right_id": right_id})
+        assert compared.status_code == 200
+        assert compared.json()["left"]["last_synced_at"] == expected
+        assert compared.json()["right"]["last_synced_at"] is None
+    finally:
+        app.dependency_overrides.pop(get_db, None)
         engine.dispose()
 
 

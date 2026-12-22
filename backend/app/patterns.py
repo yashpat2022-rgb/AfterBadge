@@ -124,17 +124,71 @@ COMPILED_RULES = tuple(
 )
 
 
+# Match clear denials adjacent to the symptom, rather than suppressing every
+# phrase near a negative word. Explicit failures such as "airbag did not deploy"
+# and "brakes would not stop the vehicle" contain meaningful negation *inside*
+# the matched phrase and must still count.
+NEGATED_PREFIX = re.compile(
+    r"\b(?:no|without|not|denied|"
+    r"(?:did not|didn't|could not|couldn't|never)\s+"
+    r"(?:experience[ds]?|notice[ds]?|see|saw|find|found|observe[ds]?|have|had))\s+"
+    r"(?:(?:a|an|any|actual|apparent|visible|significant|sudden)\s+)*"
+    r"(?:(?:signs?|evidence|indication)\s+of\s+)?"
+    r"(?:(?:a|an|any|actual|visible|engine)\s+)*$",
+    re.IGNORECASE,
+)
+NEGATED_SUFFIX = re.compile(
+    r"^\s+(?:(?:was|were|is|are)\s+)?"
+    r"(?:not\s+(?:detected|found|observed|present|reported)|ruled\s+out)"
+    r"\b(?!\s+(?:until|in\s+time)\b)",
+    re.IGNORECASE,
+)
+
+
+# A narrowly scoped "or"/"nor" can join two denied symptoms in one list.
+# Do not propagate through "and", "but", sentence boundaries or intervening clauses.
+DENIED_LIST_CONNECTOR = re.compile(
+    r"\s*,?\s*\b(?:or|nor)\s+(?:(?:a|an|any|visible)\s+)*",
+    re.IGNORECASE,
+)
+
+
+def explicitly_denied(summary: str, match: re.Match[str]) -> bool:
+    # Inspect only a small adjacent context; never let a denial in a previous
+    # sentence mask an actual failure elsewhere in the same report.
+    before = summary[max(0, match.start() - 120):match.start()]
+    after = summary[match.end():match.end() + 100]
+    return bool(NEGATED_PREFIX.search(before) or NEGATED_SUFFIX.match(after))
+
+
 def matched_phrases(summary: str | None) -> dict[str, str]:
-    """Return at most one literal matched phrase per rule, never inferred causes."""
+    """Return the first non-denied literal phrase per rule, never inferred causes."""
     if not summary or not summary.strip():
         return {}
+    candidates = [
+        (rule.key, match)
+        for rule, expressions in COMPILED_RULES
+        for expr in expressions
+        for match in expr.finditer(summary)
+    ]
     result = {}
-    for rule, expressions in COMPILED_RULES:
-        matches = [match for expr in expressions if (match := expr.search(summary))]
-        if matches:
-            first = min(matches, key=lambda match: match.start())
-            result[rule.key] = first.group(0)
-    return result
+    denied_through = None
+    # Check longest overlapping phrases first so a specific denial such as
+    # "oil leaking from the engine was not detected" also excludes "oil leaking".
+    for key, match in sorted(candidates, key=lambda item: (item[1].start(), -item[1].end())):
+        denied = explicitly_denied(summary, match)
+        if denied_through is not None:
+            if match.start() < denied_through:
+                denied = denied or match.end() <= denied_through
+            else:
+                denied = denied or bool(DENIED_LIST_CONNECTOR.fullmatch(
+                    summary[denied_through:match.start()]
+                ))
+        if denied:
+            denied_through = max(denied_through or 0, match.end())
+        else:
+            result.setdefault(key, match.group(0))
+    return {rule.key: result[rule.key] for rule in RULES if rule.key in result}
 
 
 def group_complaints(complaints: Iterable) -> list[dict]:

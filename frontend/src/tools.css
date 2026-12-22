@@ -1,0 +1,14 @@
+.report-tools { display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap;font-size:13px }
+.report-tools button,.report-tools a { font:inherit; font-weight:600; padding:6px 0; background:none; border:0; color:var(--accent,#006957); text-decoration:none;cursor:pointer }
+.report-tools button:hover,.report-tools a:hover { text-decoration:underline;text-underline-offset:4px }
+.report-tools input { max-width:180px }
+.mile-panel {padding:18px;border:1px solid var(--line,#d6dad9);border-radius:12px;background:var(--surface,#fff)}
+.mile-panel h3 {margin:0;font-size:17px}
+.mile-panel p,.compare-insight {font-size:14px;line-height:1.55;color:var(--muted,#44555a)}
+.mile-panel button {display:grid;width:100%;grid-template-columns:108px 1fr 42px;align-items:center;border:0;background:transparent;color:inherit;padding:9px 5px;text-align:left;font:inherit;font-size:13px;border-radius:6px}
+.mile-panel button:enabled:hover {background:var(--field,#edf2ef);cursor:pointer}
+.mile-panel strong{text-align:right}
+.track,.track i {display:block;height:6px;border-radius:4px;background:var(--line,#d6dad9)}
+.track i {background:var(--accent,#006957)}
+.report-search {width:100%;border:1px solid var(--line-strong,#adbcb7);border-radius:8px;padding:11px 13px;margin:12px 0 4px;background:var(--field,#fff);color:inherit;font:inherit;font-size:14px}
+.compare-insight {border-left:3px solid var(--accent,#006957);padding-left:14px;margin:14px 0}
