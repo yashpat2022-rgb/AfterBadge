@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { groupMakes } from "./makeGroups";
 import type { FormEvent } from "react";
 
 export type VehicleSelection = { year: string; make: string; model: string };
@@ -108,7 +109,11 @@ export default function VehicleSearch({
               {!year ? "Choose a year first" : makes.loading ? "Loading makes…" :
                 makes.options.length || make ? "Choose a make" : "No makes available"}
             </option>
-            {includeSelection(makes.options, make).map((option) => <option key={option}>{option}</option>)}
+            {groupMakes(makes.options, make).map(group => (
+              <optgroup key={group.label} label={group.label}>
+                {group.makes.map(option => <option key={option}>{option}</option>)}
+              </optgroup>
+            ))}
           </select>
         </label>
         <label>
