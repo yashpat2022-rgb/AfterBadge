@@ -164,6 +164,7 @@ export default function App() {
   }, []);
 
   function navigate(next: View) {
+    setDrawerOpen(false);
     navigationVersion.current += 1;
     setError("");
     setView(next);
@@ -475,15 +476,55 @@ export default function App() {
     ...(vehicle?.top_components.map((c) => c.count) ?? []),
   );
 
-  const drawer = useRef<HTMLDialogElement>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerToggle = useRef<HTMLButtonElement>(null);
+  const reportArea = useRef<HTMLElement>(null);
+
+  function closeDrawer() {
+    setDrawerOpen(false);
+    drawerToggle.current?.focus({ preventScroll: true });
+  }
+
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const small = window.matchMedia("(max-width: 960px)");
+    const area = reportArea.current;
+    function update() {
+      if (area) area.inert = small.matches;
+    }
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape" && !event.defaultPrevented) closeDrawer();
+    }
+    update();
+    small.addEventListener("change", update);
+    document.addEventListener("keydown", dismiss);
+    return () => {
+      if (area) area.inert = false;
+      small.removeEventListener("change", update);
+      document.removeEventListener("keydown", dismiss);
+    };
+  }, [drawerOpen]);
   const garageVehicles = sortSaved(history, recent);
 
   return (
-    <div className="page">
+    <div className={drawerOpen ? "page drawer-open" : "page"}>
       <GarageStartup />
       <a href="#main" className="skip-link">Skip to content</a>
       <header className="app-header">
         <div className="header wrap">
+          <div className="garage-tools">
+            <button type="button" ref={drawerToggle} aria-expanded={drawerOpen} aria-controls="garage-drawer"
+              aria-label="Saved vehicles" title={drawerOpen ? "Hide saved vehicles" : "Show saved vehicles"} onClick={() => setDrawerOpen(open => !open)}>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 4v16" strokeLinecap="round"/>
+              </svg>
+            </button>
+            <button type="button" aria-label="Find a vehicle" title="Find a vehicle" onClick={findVehicle}>
+              <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+                <path d="M10 3v14M3 10h14" strokeLinecap="round"/>
+              </svg>
+            </button>
+          </div>
           <button type="button" className="logo" onClick={() => openGaragePane("overview")} aria-label="AfterBadge home">
             <span className="logo-mark" aria-hidden="true">AB</span>
             <span>AfterBadge</span>
@@ -494,36 +535,21 @@ export default function App() {
             <button type="button" aria-current={view === "compare" ? "page" : undefined}
               onClick={() => openCompare()}>Compare</button>
           </nav>
-          <div className="garage-tools">
-            <button type="button" aria-haspopup="dialog" aria-controls="garage-drawer"
-              aria-label="Saved vehicles" title="Saved vehicles" onClick={() => drawer.current?.showModal()}>
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 4v16M6 9h1M6 12h1" strokeLinecap="round"/>
-              </svg>
-              <span>Saved vehicles</span>
-            </button>
-            <button type="button" aria-label="Find a vehicle" title="Find a vehicle" onClick={findVehicle}>
-              <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-                <path d="M10 3v14M3 10h14" strokeLinecap="round"/>
-              </svg>
-              <span>Find a vehicle</span>
-            </button>
-          </div>
         </div>
       </header>
 
-      <main className="garage-main" id="main" tabIndex={-1}>
+      {drawerOpen && <div className="drawer-shade" aria-hidden="true" onClick={closeDrawer} />}
+      <div id="garage-drawer" aria-hidden={!drawerOpen}>
+        <GarageSidebar vehicles={garageVehicles} selectedId={selectedVehicleId ?? undefined}
+          compareSlots={view === "compare" ? { left: leftId, right: rightId } : undefined}
+          loading={initialLoading} pendingId={pendingVehicleId ?? undefined}
+          onClose={closeDrawer}
+          onSelect={id => { closeDrawer(); selectFromSidebar(id); }}
+          onFind={() => { closeDrawer(); findVehicle(); }}
+          onCompare={() => { closeDrawer(); openCompare(); }} />
+      </div>
+      <main ref={reportArea} className="garage-main" id="main" tabIndex={-1}>
         <div className="garage">
-          <dialog ref={drawer} id="garage-drawer" aria-labelledby="garage-heading"
-            onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
-            <GarageSidebar vehicles={garageVehicles} selectedId={selectedVehicleId ?? undefined}
-              compareSlots={view === "compare" ? { left: leftId, right: rightId } : undefined}
-              loading={initialLoading} pendingId={pendingVehicleId ?? undefined}
-              onClose={() => drawer.current?.close()}
-              onSelect={id => { drawer.current?.close(); selectFromSidebar(id); }}
-              onFind={() => { drawer.current?.close(); findVehicle(); }}
-              onCompare={() => { drawer.current?.close(); openCompare(); }} />
-          </dialog>
           {backgroundNotice && <div className="garage-notice"><p role="status">{backgroundNotice}</p>
             <button type="button" aria-label="Dismiss update" onClick={() => setBackgroundNotice("")}>×</button></div>}
 
