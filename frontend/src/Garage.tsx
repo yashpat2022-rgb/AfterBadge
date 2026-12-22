@@ -19,7 +19,7 @@ type Section = "problems" | "complaints" | "recalls";
 
 function displayName(value: string) {
   return value.replace(/[A-Z]{3,}/g, (word) => {
-    if (["BMW", "GMC", "MINI", "AMG", "SRT", "TRD"].includes(word)) return word;
+    if (["BMW", "GMC", "MINI", "AMG", "SRT", "TRD", "RDX", "MDX", "NSX", "TLX", "ILX", "RSX", "TSX", "CRX", "GTI", "GLI", "WRX", "GTR", "SUV", "EVS", "PHEV", "AWD", "FWD", "RWD"].includes(word)) return word;
     return word[0] + word.slice(1).toLowerCase();
   });
 }
@@ -28,11 +28,12 @@ export function vehicleTitle(vehicle: SavedVehicle) {
   return vehicle.year + " " + displayName(vehicle.make) + " " + displayName(vehicle.model);
 }
 
-function lastRefresh(raw: string | null) {
+// SQLite historically returned UTC timestamps without the offset.
+export function formatSyncDate(raw: string | null) {
   if (!raw) return "Refresh date unavailable";
   const date = new Date(/Z$|[+-]\d{2}:\d{2}$/.test(raw) ? raw : raw + "Z");
   return Number.isNaN(date.getTime()) ? "Refresh date unavailable" :
-    "Last refreshed " + new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(date);
+    new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(date);
 }
 
 function filedDate(raw: string) {
@@ -56,12 +57,17 @@ function counted(total: number | undefined, singular: string) {
 }
 
 export default function Garage({
-  vehicles, vehicle, loading, error, onCompare, onOpen,
+  vehicles, vehicle, loading, pendingName, error, onRetry, refreshing, refreshDisabled, onRefresh, onCompare, onOpen,
 }: {
   vehicles: SavedVehicle[];
   vehicle: GarageReport | null;
   loading: boolean;
+  pendingName?: string;
   error: string;
+  onRetry?: () => void;
+  refreshing: boolean;
+  refreshDisabled: boolean;
+  onRefresh: () => void;
   onCompare: (id?: number) => void;
   onOpen: (section: Section, filter?: { pattern?: string; complaint?: string }) => void;
 }) {
@@ -74,11 +80,12 @@ export default function Garage({
   ] as const : [];
 
   return (
-    <div className="garage-detail" aria-busy={loading}>
-        {error && <p className="error" role="alert">{error}</p>}
+    <div className="garage-detail pane-enter" aria-busy={loading}>
+        {error && <div className="garage-error"><p className="error" role="alert">{error}</p>{onRetry && <button type="button" className="secondary-button" onClick={onRetry}>Try again</button>}</div>}
         {!vehicle && <div className="garage-empty">
-          <h1>{loading ? "Loading your garage…" : "No vehicle open"}</h1>
-          {!loading && <p>{vehicles.length > 0 ? "Choose a saved vehicle to open its report." :
+          <h1 role={loading ? "status" : undefined}>{loading ? pendingName ? `Loading ${pendingName}…` : "Loading your garage…" : "No vehicle open"}</h1>
+          {loading ? <div className="report-skeleton" aria-hidden="true"><span /><span /><span /></div> :
+            <p>{vehicles.length > 0 ? "Choose a saved vehicle to open its report." :
             "Find a vehicle to see its NHTSA reports. AfterBadge saves each successful lookup here."}</p>}
         </div>}
         {vehicle && <>
@@ -86,9 +93,12 @@ export default function Garage({
             <div>
               <div className="micro-label">Saved vehicle</div>
               <h1>{vehicleTitle(vehicle)}</h1>
-              <p>{lastRefresh(vehicle.last_synced_at)}</p>
+              <p role={refreshing ? "status" : undefined}>{refreshing ? "Refreshing reports from NHTSA…" : `Last refreshed ${formatSyncDate(vehicle.last_synced_at)}`}</p>
             </div>
-            <button type="button" className="secondary-button" onClick={() => onCompare(vehicle.id)}>Compare this car</button>
+            <div className="garage-heading-actions">
+              <button type="button" className="secondary-button" disabled={refreshDisabled} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh reports"}</button>
+              <button type="button" className="secondary-button" onClick={() => onCompare(vehicle.id)}>Compare this car</button>
+            </div>
           </header>
           <div className="garage-stats">
             {stats.map(({ count, label, destination }) => (
@@ -132,12 +142,15 @@ export default function Garage({
 
 
 export function GarageSidebar({
-  vehicles, selectedId, compareSlots, loading, onSelect, onFind, onCompare,
+  vehicles, selectedId, compareSlots, loading, pendingId, notice, onDismissNotice, onSelect, onFind, onCompare,
 }: {
   vehicles: SavedVehicle[];
   selectedId?: number;
   compareSlots?: { left: string; right: string };
   loading: boolean;
+  pendingId?: number;
+  notice?: string;
+  onDismissNotice: () => void;
   onSelect: (id: number) => void;
   onFind: () => void;
   onCompare: () => void;
@@ -147,6 +160,7 @@ export function GarageSidebar({
         <h2 id="garage-heading">Your garage</h2>
         <p className="garage-count">{counted(vehicles.length, "saved vehicle")}</p>
         <button type="button" className="garage-find" onClick={onFind}>+ Find a vehicle</button>
+        {notice && <div className="garage-notice"><p role="status">{notice}</p><button type="button" aria-label="Dismiss update" onClick={onDismissNotice}>×</button></div>}
         {vehicles.length > 0 && (
           <nav className="garage-saved" aria-label="Saved vehicles">
             <h3>Saved vehicles</h3>
@@ -156,10 +170,10 @@ export function GarageSidebar({
                 return <li key={entry.id}>
                   <button type="button" className="garage-car" onClick={() => onSelect(entry.id)}
                     aria-current={!compareSlots && selectedId === entry.id ? "true" : undefined}
-                    data-compare-slot={slot ?? undefined} disabled={loading}>
+                    data-compare-slot={slot ?? undefined} disabled={loading} aria-busy={pendingId === entry.id || undefined}>
                     <span className="garage-car-title">{vehicleTitle(entry)}</span>
                     <span className="garage-car-meta">
-                      {[counted(entry.complaint_count, "complaint"), counted(entry.recall_count, "recall")].filter(Boolean).join(" · ")}
+                      {pendingId === entry.id ? "Loading report…" : [counted(entry.complaint_count, "complaint"), counted(entry.recall_count, "recall")].filter(Boolean).join(" · ")}
                     </span>
                     {slot ? <span className="garage-slot" aria-label={"Vehicle " + slot}>{slot}</span>
                       : <span aria-hidden="true" className="garage-chevron">›</span>}

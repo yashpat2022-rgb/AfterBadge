@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import AiComplaintAnalysis from "./AiComplaintAnalysis";
 import VehicleSearch from "./VehicleSearch";
 import GarageStartup from "./GarageStartup";
-import Garage, { GarageSidebar, vehicleTitle } from "./Garage";
+import Garage, { GarageSidebar, formatSyncDate, vehicleTitle } from "./Garage";
 import type { SavedVehicle } from "./Garage";
 import type { VehicleSelection } from "./VehicleSearch";
 
@@ -70,7 +70,7 @@ const REPORT_TABS = [
   { id: "recalls", label: "Recalls" },
 ] as const;
 type Tab = typeof REPORT_TABS[number]["id"];
-const COMPLAINT_PAGE_SIZE = 150;
+const COMPLAINT_PAGE_SIZE = 30;
 
 function ErrorMessage({ message }: { message: string }) {
   return (
@@ -104,8 +104,8 @@ async function fetchSavedList(): Promise<VehicleSummary[]> {
   return response.json();
 }
 
-async function fetchReport(id: number): Promise<Vehicle> {
-  const response = await fetch("/api/vehicles/" + id);
+async function fetchReport(id: number, signal: AbortSignal): Promise<Vehicle> {
+  const response = await fetch("/api/vehicles/" + id, { signal });
   if (!response.ok) throw new Error("Unable to load saved vehicle.");
   return response.json();
 }
@@ -120,6 +120,14 @@ export default function App() {
   const [history, setHistory] = useState<VehicleSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
+  const [backgroundNotice, setBackgroundNotice] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [pendingVehicleId, setPendingVehicleId] = useState<number | null>(null);
+  const [selectedVehicleId, setSelectedVehicleId] = useState<number | null>(null);
+  const [refreshingId, setRefreshingId] = useState<number | null>(null);
+  const [garageAttempt, setGarageAttempt] = useState(0);
+  const [selectedComplaintId, setSelectedComplaintId] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("problems");
   const [componentFilter, setComponentFilter] = useState("ALL");
   const [patternFilter, setPatternFilter] = useState<string | null>(null);
@@ -131,6 +139,11 @@ export default function App() {
   const [comparisonLoading, setComparisonLoading] = useState(false);
   const [comparisonError, setComparisonError] = useState("");
   const comparisonRequest = useRef<AbortController | null>(null);
+  const reportRequest = useRef<AbortController | null>(null);
+  const reportCache = useRef(new Map<number, Vehicle>());
+  const navigationVersion = useRef(0);
+  const syncInFlight = useRef(false);
+  const [compareTarget, setCompareTarget] = useState<"left" | "right" | null>("left");
 
   function resetComparison() {
     comparisonRequest.current?.abort();
@@ -140,9 +153,14 @@ export default function App() {
     setComparisonError("");
   }
 
-  useEffect(() => () => comparisonRequest.current?.abort(), []);
+  useEffect(() => () => {
+    comparisonRequest.current?.abort();
+    reportRequest.current?.abort();
+  }, []);
 
   function navigate(next: View) {
+    navigationVersion.current += 1;
+    setError("");
     setView(next);
     window.scrollTo(0, 0);
   }
@@ -163,10 +181,65 @@ export default function App() {
       return;
     }
     const selected = String(id);
-    if (selected === leftId || selected === rightId || comparisonLoading) return;
-    if (!leftId) setLeftId(selected);
-    else setRightId(selected);
+    const target = compareTarget ?? (!leftId ? "left" : !rightId ? "right" : null);
+    if (!target) {
+      setComparisonError("Choose Vehicle A or Vehicle B before replacing a selection.");
+      return;
+    }
+    if (target === "left") {
+      setLeftId(selected);
+      if (rightId === selected) setRightId(leftId);
+      setCompareTarget(rightId && rightId !== selected ? null : "right");
+    } else {
+      setRightId(selected);
+      if (leftId === selected) setLeftId(rightId);
+      setCompareTarget(leftId && leftId !== selected ? null : "left");
+    }
     resetComparison();
+  }
+
+  function clearComplaintFilters() {
+    setComponentFilter("ALL");
+    setPatternFilter(null);
+    setFocusedComplaint(null);
+    setSelectedComplaintId(null);
+  }
+
+  function resetReportFilters() {
+    clearComplaintFilters();
+    setComplaintLimit(COMPLAINT_PAGE_SIZE);
+  }
+
+  async function loadSaved(id: number) {
+    reportRequest.current?.abort();
+    reportRequest.current = null;
+    setSelectedVehicleId(id);
+    setReportError("");
+    const cached = reportCache.current.get(id);
+    if (cached) {
+      setVehicle(cached);
+      setPendingVehicleId(null);
+      return;
+    }
+    const request = new AbortController();
+    reportRequest.current = request;
+    setVehicle(null);
+    setPendingVehicleId(id);
+    try {
+      const data = await fetchReport(id, request.signal);
+      if (reportRequest.current !== request || request.signal.aborted) return;
+      reportCache.current.set(data.id, data);
+      setVehicle(data);
+    } catch (failure) {
+      if (reportRequest.current === request && !request.signal.aborted) {
+        setReportError(failure instanceof Error ? failure.message : "Could not load this report.");
+      }
+    } finally {
+      if (reportRequest.current === request) {
+        reportRequest.current = null;
+        setPendingVehicleId(null);
+      }
+    }
   }
 
   function remember(id: number) {
@@ -183,33 +256,35 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
+    const before = navigationVersion.current;
+    setInitialLoading(true);
+    setListError("");
     async function openGarage() {
       try {
         const saved = await fetchSavedList();
         if (!active) return;
         setHistory(saved);
         const first = sortSaved(saved, readRecent())[0];
-        if (!first) return;
-        const report = await fetchReport(first.id);
-        if (active) {
-          setVehicle(report);
-          setSelection({ make: report.make, model: report.model, year: String(report.year) });
+        if (first && navigationVersion.current === before) {
+          setSelection({ make: first.make, model: first.model, year: String(first.year) });
+          void loadSaved(first.id);
         }
       } catch (failure) {
-        if (active) setError(failure instanceof Error ? failure.message : "Could not load saved vehicles.");
+        if (active) setListError(failure instanceof Error ? failure.message : "Could not load saved vehicles.");
       } finally {
         if (active) setInitialLoading(false);
       }
     }
     void openGarage();
     return () => { active = false; };
-  }, []);
+  }, [garageAttempt]);
 
   function openReportSection(next: Tab, filter?: { pattern?: string; complaint?: string }) {
     setTab(next);
     setComponentFilter("ALL");
     setPatternFilter(filter?.pattern ?? null);
     setFocusedComplaint(filter?.complaint ?? null);
+    setSelectedComplaintId(filter?.complaint ?? null);
     openGaragePane("report");
   }
 
@@ -218,69 +293,90 @@ export default function App() {
       const selected = String(id);
       setLeftId(selected);
       if (rightId === selected) setRightId("");
+      setCompareTarget(!rightId || rightId === selected ? "right" : null);
       resetComparison();
     }
     navigate("compare");
   }
 
   async function chooseSaved(id: number, destination: "overview" | "report") {
-    if (loading || initialLoading) return;
-    setLoading(true);
+    const saved = history.find((entry) => entry.id === id);
+    if (saved) setSelection({ make: saved.make, model: saved.model, year: String(saved.year) });
+    remember(id);
+    if (view === "compare" || garagePane !== "report") setTab("problems");
+    resetReportFilters();
+    openGaragePane(destination);
+    await loadSaved(id);
+  }
+
+  async function syncVehicle(lookup: VehicleSelection, refreshId?: number) {
+    const { year, make, model } = lookup;
+    if (syncInFlight.current || !year || !make || !model) return;
+    syncInFlight.current = true;
+    const before = navigationVersion.current;
     setError("");
+    setBackgroundNotice("");
+    setLoading(true);
+    setRefreshingId(refreshId ?? null);
     try {
-      const data = await fetchReport(id);
-      setVehicle(data);
-      remember(data.id);
-      setSelection({ make: data.make, model: data.model, year: String(data.year) });
-      if (view === "compare" || garagePane !== "report") setTab("problems");
-      setComponentFilter("ALL");
-      setPatternFilter(null);
-      setFocusedComplaint(null);
-      openGaragePane(destination);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed");
+      const params = new URLSearchParams({ year, make, model });
+      const response = await fetch(`/api/vehicles/sync?${params}`, { method: "POST" });
+      if (!response.ok) {
+        let detail = "Unable to retrieve this vehicle from NHTSA.";
+        try { detail = (await response.json()).detail || detail; } catch { /* invalid response body */ }
+        throw new Error(detail);
+      }
+      const data: Vehicle = await response.json();
+      reportCache.current.set(data.id, data);
+      setHistory((previous) => [
+        data, ...previous.filter((item) => item.id !== data.id),
+      ].map(({ id, make, model, year, complaint_count, recall_count }) => ({ id, make, model, year, complaint_count, recall_count })));
+      if (refreshId !== undefined) {
+        resetComparison();
+        setVehicle((current) => current?.id === data.id ? data : current);
+        if (navigationVersion.current !== before) setBackgroundNotice(`${vehicleTitle(data)} refreshed.`);
+      } else if (navigationVersion.current === before) {
+        reportRequest.current?.abort();
+        reportRequest.current = null;
+        setPendingVehicleId(null);
+        setSelectedVehicleId(data.id);
+        setReportError("");
+        setVehicle(data);
+        remember(data.id);
+        setSelection({ make: data.make, model: data.model, year: String(data.year) });
+        setTab("problems");
+        resetReportFilters();
+        openGaragePane("overview");
+      } else {
+        setBackgroundNotice(`${vehicleTitle(data)} added to your garage.`);
+      }
+    } catch (failure) {
+      const message = failure instanceof Error ? failure.message : "Request failed.";
+      if (navigationVersion.current === before) setError(message);
+      else setBackgroundNotice(`Could not load ${year} ${make} ${model}: ${message}`);
     } finally {
+      syncInFlight.current = false;
       setLoading(false);
+      setRefreshingId(null);
     }
+  }
+
+  function refreshVehicle() {
+    if (!vehicle) return;
+    void syncVehicle({ year: String(vehicle.year), make: vehicle.make, model: vehicle.model }, vehicle.id);
   }
 
   async function search(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const { year, make, model } = selection;
     if (loading || initialLoading || !year || !make || !model) return;
-    setError("");
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({ year, make, model });
-      const response = await fetch(`/api/vehicles/sync?${params}`, {
-        method: "POST",
-      });
-      if (!response.ok) {
-        let detail = "Unable to retrieve this vehicle from NHTSA.";
-        try {
-          detail = (await response.json()).detail || detail;
-        } catch {
-          /* ignore invalid body */
-        }
-        throw new Error(detail);
-      }
-      const data: Vehicle = await response.json();
-      setVehicle(data);
-      remember(data.id);
-      setHistory((previous) => [
-        data, ...previous.filter((item) => item.id !== data.id),
-      ].map(({ id, make, model, year, complaint_count, recall_count }) => ({ id, make, model, year, complaint_count, recall_count })));
-      resetComparison();
-      setTab("problems");
-      setComponentFilter("ALL");
-      setPatternFilter(null);
-      setFocusedComplaint(null);
-      openGaragePane("overview");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Request failed.");
-    } finally {
-      setLoading(false);
+    const existing = history.find((entry) => String(entry.year) === year &&
+      entry.make.toUpperCase() === make.toUpperCase() && entry.model.toUpperCase() === model.toUpperCase());
+    if (existing) {
+      await chooseSaved(existing.id, "overview");
+      return;
     }
+    await syncVehicle(selection);
   }
 
   async function compareSaved(event: React.FormEvent<HTMLFormElement>) {
@@ -348,6 +444,21 @@ export default function App() {
       (!patternIds || patternIds.has(c.odi_number)) &&
       (!focusedComplaint || c.odi_number === focusedComplaint),
   );
+  const activeComplaint = complaints.find((c) => c.odi_number === selectedComplaintId) ?? complaints[0];
+
+  function selectComplaint(odiNumber: string) {
+    setSelectedComplaintId(odiNumber);
+    if (window.matchMedia("(max-width: 1050px)").matches) {
+      requestAnimationFrame(() => {
+        document.querySelector(".complaint-reader")?.scrollIntoView({
+          block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        });
+      });
+    }
+  }
+  const hasComplaintFilters = componentFilter !== "ALL" || Boolean(patternFilter || focusedComplaint);
+  const pendingVehicle = history.find((entry) => entry.id === pendingVehicleId);
+  const selectedVehicle = history.find((entry) => entry.id === selectedVehicleId);
   const maxCount = Math.max(
     1,
     ...(vehicle?.top_components.map((c) => c.count) ?? []),
@@ -378,16 +489,17 @@ export default function App() {
 
       <main className="garage-main" id="main" tabIndex={-1}>
         <div className="garage">
-          <GarageSidebar vehicles={garageVehicles} selectedId={vehicle?.id}
+          <GarageSidebar vehicles={garageVehicles} selectedId={selectedVehicleId ?? undefined}
             compareSlots={view === "compare" ? { left: leftId, right: rightId } : undefined}
-            loading={initialLoading || loading || comparisonLoading} onSelect={selectFromSidebar}
+            loading={initialLoading} pendingId={pendingVehicleId ?? undefined}
+            notice={backgroundNotice} onDismissNotice={() => setBackgroundNotice("")} onSelect={selectFromSidebar}
             onFind={findVehicle} onCompare={() => openCompare()} />
 
           {view === "compare" ? (
-            <div className="garage-detail garage-inner">
+            <div className="garage-detail garage-inner pane-enter" key="compare">
               <section className="page-heading">
                 <h1>Compare vehicles</h1>
-                <p>Choose two saved vehicles from the sidebar or the dropdowns.</p>
+                <p>Choose a slot, then select a vehicle in your garage or use the dropdown.</p>
               </section>
               <div className="comparison-workspace">
         <section
@@ -395,6 +507,17 @@ export default function App() {
           aria-label="Compare vehicles"
         >
           <h2 className="panel-title">Choose two saved vehicles</h2>
+          <div className="compare-controls">
+            <div className="slot-selector" role="group" aria-label="Assign saved vehicle to">
+              <button type="button" aria-pressed={compareTarget === "left"} onClick={() => { setCompareTarget("left"); setComparisonError(""); }}>Set A</button>
+              <button type="button" aria-pressed={compareTarget === "right"} onClick={() => { setCompareTarget("right"); setComparisonError(""); }}>Set B</button>
+            </div>
+            <button type="button" className="secondary-button" disabled={!leftId && !rightId}
+              onClick={() => { setLeftId(rightId); setRightId(leftId); setCompareTarget(!rightId ? "left" : !leftId ? "right" : null); resetComparison(); }}>Swap</button>
+            <button type="button" className="text-button" disabled={!leftId && !rightId}
+              onClick={() => { setLeftId(""); setRightId(""); setCompareTarget("left"); resetComparison(); }}>Clear</button>
+          </div>
+          <p className="hint slot-hint" role="status">{compareTarget ? `Select a saved vehicle for slot ${compareTarget === "left" ? "A" : "B"}.` : "Both slots selected. Choose Set A or Set B to replace a vehicle."}</p>
           <form className="compare-grid" onSubmit={compareSaved}>
             <label>
               Vehicle A
@@ -402,13 +525,14 @@ export default function App() {
                 value={leftId}
                 onChange={(e) => {
                   setLeftId(e.target.value);
+                  setCompareTarget(!e.target.value ? "left" : rightId ? null : "right");
                   resetComparison();
                 }}
                 required
               >
                 <option value="">Select first vehicle</option>
                 {garageVehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
+                  <option key={v.id} value={v.id} disabled={rightId === String(v.id)}>
                     {vehicleTitle(v)}
                   </option>
                 ))}
@@ -420,13 +544,14 @@ export default function App() {
                 value={rightId}
                 onChange={(e) => {
                   setRightId(e.target.value);
+                  setCompareTarget(!e.target.value ? "right" : leftId ? null : "left");
                   resetComparison();
                 }}
                 required
               >
                 <option value="">Select second vehicle</option>
                 {garageVehicles.map((v) => (
-                  <option key={v.id} value={v.id}>
+                  <option key={v.id} value={v.id} disabled={leftId === String(v.id)}>
                     {vehicleTitle(v)}
                   </option>
                 ))}
@@ -532,10 +657,14 @@ export default function App() {
               </div>
             </div>
           ) : garagePane === "overview" ? (
-            <Garage vehicles={garageVehicles} vehicle={vehicle} loading={initialLoading || loading}
-              error={error} onCompare={openCompare} onOpen={openReportSection} />
+            <Garage key="overview" vehicles={garageVehicles} vehicle={vehicle} loading={initialLoading || pendingVehicleId !== null}
+              pendingName={pendingVehicle ? vehicleTitle(pendingVehicle) : undefined}
+              error={listError || reportError || error}
+              onRetry={listError ? () => setGarageAttempt((attempt) => attempt + 1) : reportError && selectedVehicleId !== null ? () => void loadSaved(selectedVehicleId) : undefined}
+              refreshing={vehicle?.id === refreshingId} refreshDisabled={loading}
+              onRefresh={refreshVehicle} onCompare={openCompare} onOpen={openReportSection} />
           ) : garagePane === "find" ? (
-            <div className="garage-detail garage-inner">
+            <div className="garage-detail garage-inner pane-enter" key="find">
               <button type="button" className="garage-link garage-back" onClick={() => openGaragePane("overview")}>← Garage overview</button>
               <section className="page-heading">
                 <h1>Find a vehicle</h1>
@@ -544,13 +673,17 @@ export default function App() {
               <section className="search-panel" aria-label="Vehicle search">
                 <VehicleSearch selection={selection} onChange={setSelection} onSearch={search}
                   submitting={initialLoading || loading} />
+                {loading && <p className="loading-notice" role="status">Fetching reports from NHTSA. You can keep browsing while this finishes.</p>}
                 {error && <ErrorMessage message={error} />}
               </section>
             </div>
           ) : (
-            <div className="garage-detail garage-inner">
+            <div className="garage-detail garage-inner pane-enter" key="report">
               <button type="button" className="garage-link garage-back" onClick={() => openGaragePane("overview")}>← Garage overview</button>
-              {error && <ErrorMessage message={error} />}
+              {(reportError || error) && <ErrorMessage message={reportError || error} />}
+              {reportError && selectedVehicleId !== null && <button type="button" className="secondary-button" onClick={() => void loadSaved(selectedVehicleId)}>Retry report</button>}
+              {pendingVehicleId !== null && <div className="garage-empty" role="status"><h1>Loading {pendingVehicle ? vehicleTitle(pendingVehicle) : "vehicle"}…</h1><div className="report-skeleton" aria-hidden="true"><span /><span /><span /></div></div>}
+              {!vehicle && pendingVehicleId === null && !reportError && <p className="muted">Select a saved vehicle to view its report{selectedVehicle ? ` for ${vehicleTitle(selectedVehicle)}` : ""}.</p>}
               {vehicle && (
                 <section className="results vehicle-detail">
             <div className="result-header">
@@ -558,13 +691,9 @@ export default function App() {
                 <div className="micro-label">Vehicle report</div>
                 <h1>{vehicleTitle(vehicle)}</h1>
               </div>
-              <div className="fresh">
-                <span>Last synced</span>
-                <strong>
-                  {vehicle.last_synced_at
-                    ? new Date(vehicle.last_synced_at).toLocaleString()
-                    : "Not available"}
-                </strong>
+              <div className="report-refresh">
+                <div className="fresh"><span>Last synced</span><strong>{formatSyncDate(vehicle.last_synced_at)}</strong></div>
+                <button type="button" className="secondary-button" disabled={loading} onClick={refreshVehicle}>{refreshingId === vehicle.id ? "Refreshing…" : "Refresh reports"}</button>
               </div>
             </div>
             <div className="metrics">
@@ -657,6 +786,7 @@ export default function App() {
                             className="pattern-button"
                             onClick={() => {
                               setFocusedComplaint(null);
+                              setSelectedComplaintId(null);
                               setPatternFilter(p.key);
                               setComponentFilter("ALL");
                               setTab("complaints");
@@ -687,6 +817,7 @@ export default function App() {
                           className="barrow"
                           onClick={() => {
                             setComponentFilter(s.name);
+                            setSelectedComplaintId(null);
                             setPatternFilter(null);
                             setFocusedComplaint(null);
                             setTab("complaints");
@@ -711,86 +842,49 @@ export default function App() {
             )}
 
             {tab === "complaints" && (
-              <div className="content-card" role="tabpanel" id="report-panel-complaints" aria-labelledby="report-tab-complaints">
+              <div className="content-card complaint-desk" role="tabpanel" id="report-panel-complaints" aria-labelledby="report-tab-complaints">
                 <div className="card-heading">
-                  <h3 id="complaint-records-heading" tabIndex={-1}>Original owner complaints</h3>
-                  <select
-                    aria-label="Filter by component"
-                    value={componentFilter}
-                    onChange={(e) => setComponentFilter(e.target.value)}
-                  >
+                  <h3 id="complaint-records-heading" tabIndex={-1}>Owner complaints</h3>
+                  <select aria-label="Filter by component" value={componentFilter}
+                    onChange={(e) => { setComponentFilter(e.target.value); setFocusedComplaint(null); setSelectedComplaintId(null); }}>
                     <option value="ALL">All components</option>
-                    {vehicle.top_components.map((s) => (
-                      <option key={s.name}>{s.name}</option>
-                    ))}
+                    {vehicle.top_components.map((stat) => <option key={stat.name}>{stat.name}</option>)}
                   </select>
                 </div>
-                {vehicle.complaint_count === 0 && (
-                  <p className="muted">No complaints found under this model name. You can try the model family in the dropdown.</p>
-                )}
-                {focusedComplaint && (
+                {hasComplaintFilters && (
                   <div className="filter-chip">
-                    <span>Showing complaint <strong>ODI #{focusedComplaint}</strong></span>
-                    <button type="button" onClick={() => setFocusedComplaint(null)}>Show all complaints</button>
+                    <span>{focusedComplaint ? `ODI #${focusedComplaint}` : selectedPattern ? selectedPattern.title : componentFilter}</span>
+                    <button type="button" onClick={clearComplaintFilters}>Show all complaints</button>
                   </div>
                 )}
-                {selectedPattern && (
-                  <div className="filter-chip">
-                    <span>
-                      Problem group:{" "}
-                      <strong>{selectedPattern.title}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPatternFilter(null)}
-                    >
-                      Clear group filter
-                    </button>
+                <p className="muted complaint-count">{complaints.length} matching {complaints.length === 1 ? "complaint" : "complaints"} · Consumer reports, not verified defects.</p>
+                {complaints.length === 0 ? (
+                  <div className="complaint-empty">
+                    <h4>{vehicle.complaint_count === 0 ? "No complaints returned" : "No complaints match these filters"}</h4>
+                    <p className="muted">{vehicle.complaint_count === 0 ? "Try the model family in Find a vehicle." : "Clear the filters to browse all available reports."}</p>
+                    {hasComplaintFilters && <button type="button" className="secondary-button" onClick={clearComplaintFilters}>Clear filters</button>}
                   </div>
-                )}
-                <p className="muted">
-                  Showing {Math.min(complaints.length, complaintLimit)} of{" "}
-                  {complaints.length} matching complaint records. Reports are
-                  allegations submitted by consumers, not verified defects or
-                  failure rates.
-                </p>
-                <div className="records">
-                  {complaints.slice(0, complaintLimit).map((c) => (
-                    <article className="record" key={c.odi_number}>
-                      <div className="record-top">
-                        <strong>ODI #{c.odi_number}</strong>
-                        <span>{c.date_filed || "Date unavailable"}</span>
-                      </div>
-                      <div className="tags">
-                        <span className="reported-parts-label">NHTSA parts</span>
-                        {c.components.map((name) => (
-                          <span className="tag" key={name}>
-                            {name}
-                          </span>
-                        ))}
-                      </div>
-                      <p>{c.summary || "No description provided."}</p>
-                      {selectedPattern?.matched_phrases?.[c.odi_number] && (
-                        <p className="group-match">
-                          <strong>Matched phrase</strong>{" "}
-                          “{selectedPattern.matched_phrases[c.odi_number]}”
-                        </p>
-                      )}
-                      <AiComplaintAnalysis
-                        odiNumber={c.odi_number}
-                        sourceUrl={c.source_url}
-                      />
-                    </article>
-                  ))}
-                </div>
-                {complaints.length > complaintLimit && (
-                  <button
-                    type="button"
-                    className="secondary-button"
-                    onClick={() => setComplaintLimit((limit) => limit + COMPLAINT_PAGE_SIZE)}
-                  >
-                    Show more complaints
-                  </button>
+                ) : (
+                  <div className="complaint-layout">
+                    <div className="complaint-list" role="group" aria-label="Complaint records">
+                      {complaints.slice(0, complaintLimit).map((c) => (
+                        <button type="button" key={c.odi_number} aria-current={activeComplaint?.odi_number === c.odi_number ? "true" : undefined}
+                          onClick={() => selectComplaint(c.odi_number)} className="complaint-row">
+                          <span className="complaint-row-top"><strong>ODI #{c.odi_number}</strong><span>{c.date_filed || "Date unavailable"}</span></span>
+                          <span className="complaint-row-label">{c.components.join(" · ") || "Uncategorized"}</span>
+                          <span className="complaint-row-preview">{c.summary || "No description provided."}</span>
+                        </button>
+                      ))}
+                      {complaints.length > complaintLimit && <button type="button" className="secondary-button complaint-more" onClick={() => setComplaintLimit((limit) => limit + COMPLAINT_PAGE_SIZE)}>Show more complaints</button>}
+                    </div>
+                    {activeComplaint && <article className="complaint-reader" key={activeComplaint.odi_number} aria-label="Selected complaint">
+                      <div className="record-top"><strong>ODI #{activeComplaint.odi_number}</strong><span>{activeComplaint.date_filed || "Date unavailable"}</span></div>
+                      <div className="tags"><span className="reported-parts-label">NHTSA parts</span>{activeComplaint.components.map((name) => <span className="tag" key={name}>{name}</span>)}</div>
+                      <p className="complaint-original">{activeComplaint.summary || "No description provided."}</p>
+                      {selectedPattern?.matched_phrases?.[activeComplaint.odi_number] && <p className="group-match"><strong>Matched phrase</strong> “{selectedPattern.matched_phrases[activeComplaint.odi_number]}”</p>}
+                      <AiComplaintAnalysis odiNumber={activeComplaint.odi_number} sourceUrl={activeComplaint.source_url} />
+                    </article>}
+                  </div>
                 )}
               </div>
             )}

@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .database import get_db, init_database
 from .models import AiRun, AiRunReview, Vehicle, Complaint, Recall
-from .service import component_names, sync_vehicle, vehicle_details, compare_vehicles
+from .service import component_names, sync_vehicle, vehicle_details, compare_vehicles, utc_timestamp
 from .nhtsa import fetch_vehicle_options
 from .ai_classifier import classification_profile, classify_complaint
 
@@ -139,12 +139,6 @@ def find_complaint(db: Session, odi_number: str):
     if complaint is None:
         raise HTTPException(404, "Complaint not found.")
     return complaint
-
-
-def utc_timestamp(timestamp: datetime):
-    if timestamp.tzinfo is None:  # SQLite stores this timestamp without its UTC offset.
-        timestamp = timestamp.replace(tzinfo=timezone.utc)
-    return timestamp.isoformat()
 
 
 def serialize_review(review: AiRunReview):
