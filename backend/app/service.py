@@ -33,6 +33,11 @@ async def sync_vehicle(db: Session, make: str, model: str, year: int) -> Vehicle
     make, model = normalize_name(make), normalize_name(model)
     # Fetch both first. If either request fails, the database remains unchanged.
     complaints_raw, recalls_raw = await fetch_vehicle_data(make, model, year)
+    return store_vehicle(db, make, model, year, complaints_raw, recalls_raw)
+
+
+def store_vehicle(db: Session, make: str, model: str, year: int,
+                  complaints_raw: list[dict], recalls_raw: list[dict]) -> Vehicle:
     vehicle = db.scalar(select(Vehicle).where(Vehicle.make == make, Vehicle.model == model, Vehicle.year == year))
     if vehicle is None:
         vehicle = Vehicle(make=make, model=model, year=year)

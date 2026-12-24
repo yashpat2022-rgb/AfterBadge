@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from .database import get_db, init_database
 from .models import AiRun, AiRunReview, Vehicle, Complaint, Recall
-from .service import component_names, sync_vehicle, vehicle_details, compare_vehicles, utc_timestamp
+from .service import component_names, normalize_name, store_vehicle, sync_vehicle, vehicle_details, compare_vehicles, utc_timestamp
 from .nhtsa import fetch_vehicle_options
 from .ai_classifier import classification_profile, classify_complaint
 
@@ -28,6 +28,7 @@ app = FastAPI(title="AfterBadge API", version="0.3.0", lifespan=lifespan)
 
 # Limit Gemini requests during local development
 AI_REQUEST_LIMIT = 10
+SAVED_ONLY = os.getenv("AFTERBADGE_SAVED_ONLY") == "1"
 MIN_MODEL_YEAR = 1949
 MAX_MODEL_YEAR = 2035
 ai_request_count = {"used": 0}
@@ -50,25 +51,97 @@ async def vehicle_options(
     response: Response,
     year: int | None = Query(default=None, ge=MIN_MODEL_YEAR, le=MAX_MODEL_YEAR),
     make: str | None = Query(default=None, min_length=1, max_length=80),
+    db: Session = Depends(get_db),
 ):
-    if year is None:
-        if make is not None:
-            raise HTTPException(422, "Choose a model year first.")
-        # NHTSA's model-years endpoint can return a short list of older years.
+    if year is None and make is not None:
+        raise HTTPException(422, "Choose a model year first.")
+    if make is not None:
+        make = normalize_name(make)
+    if not SAVED_ONLY and year is None:
         latest = min(date.today().year + 1, MAX_MODEL_YEAR)
         return {"options": [str(value) for value in range(latest, MIN_MODEL_YEAR - 1, -1)]}
 
-    try:
-        options, incomplete = await fetch_vehicle_options(year, make)
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "Could not load vehicle options. Try again.") from exc
-    if not incomplete:
-        response.headers["Cache-Control"] = "private, max-age=300"
-    return {"options": options, "incomplete": incomplete}
+    if not SAVED_ONLY:
+        try:
+            options, incomplete = await fetch_vehicle_options(year, make)
+        except (httpx.HTTPError, ValueError, ImportError):
+            pass  # Use the local catalog for this request. Retry live on the next one.
+        else:
+            if not incomplete:
+                response.headers["Cache-Control"] = "private, max-age=300"
+                return {"options": options, "incomplete": False}
+            saved = saved_options(db, year, make)
+            response.headers["Cache-Control"] = "no-store"
+            return {"options": sorted(set(options).union(saved)), "incomplete": True}
+
+    response.headers["Cache-Control"] = "no-store"
+    return {"options": saved_options(db, year, make), "incomplete": not SAVED_ONLY,
+            "fallback": not SAVED_ONLY}
+
+
+def saved_options(db: Session, year: int | None, make: str | None) -> list[str]:
+    if year is None:
+        query = select(Vehicle.year).order_by(Vehicle.year.desc())
+    elif make is None:
+        query = select(Vehicle.make).where(Vehicle.year == year).order_by(Vehicle.make)
+    else:
+        query = select(Vehicle.model).where(Vehicle.year == year, Vehicle.make == make).order_by(Vehicle.model)
+    return [str(value) for value in db.scalars(query.distinct())]
+
+
+class ReportFiles(BaseModel):
+    complaints: dict
+    recalls: dict
+
+
+def read_records(payload: dict) -> list[dict]:
+    rows = payload.get("results")
+    if (not isinstance(rows, list) or payload.get("count", payload.get("Count")) != len(rows)
+            or payload.get("message", payload.get("Message")) != "Results returned successfully"
+            or not all(isinstance(row, dict) for row in rows)):
+        raise HTTPException(422, "Choose two complete NHTSA vehicle files.")
+    return rows
+
+
+@app.post("/api/import")
+def import_reports(files: ReportFiles, year: int = Query(ge=MIN_MODEL_YEAR, le=MAX_MODEL_YEAR),
+                   make: str = Query(min_length=1, max_length=80),
+                   model: str = Query(min_length=1, max_length=120), db: Session = Depends(get_db)):
+    if not SAVED_ONLY:
+        raise HTTPException(403, "File import is only available in saved mode.")
+    make, model = normalize_name(make), normalize_name(model)
+    complaints, recalls = read_records(files.complaints), read_records(files.recalls)
+    if not (complaints or recalls) or not make or not model:
+        raise HTTPException(422, "No reports found for this vehicle.")
+
+    def matches(row, prefix):
+        return (isinstance(row, dict) and str(row.get(prefix + "Year")) == str(year)
+                and normalize_name(str(row.get(prefix + "Make", ""))) == make
+                and normalize_name(str(row.get(prefix + "Model", ""))) == model)
+
+    for row in complaints:
+        products = row.get("products")
+        if (not re.fullmatch(r"[0-9]{1,16}", str(row.get("odiNumber")))
+                or not isinstance(row.get("components", ""), str)
+                or not isinstance(row.get("summary"), str)
+                or not isinstance(products, list) or not any(matches(p, "product") for p in products)):
+            raise HTTPException(422, "Check the complaints file and vehicle name.")
+    for row in recalls:
+        if (not re.fullmatch(r"[A-Za-z0-9-]{1,24}", str(row.get("NHTSACampaignNumber") or ""))
+                or not isinstance(row.get("Summary"), str)
+                or not matches({**row, "Year": row.get("ModelYear")}, "")):
+            raise HTTPException(422, "Check the recalls file and vehicle name.")
+    existing = db.scalar(select(Vehicle.id).where(Vehicle.year == year, Vehicle.make == make, Vehicle.model == model))
+    if existing is not None:
+        raise HTTPException(409, "Already in your garage. Open the saved report above.")
+    vehicle = store_vehicle(db, make, model, year, complaints, recalls)
+    return {"id": vehicle.id}
 
 
 @app.get("/api/vehicles")
-def vehicles(db: Session = Depends(get_db)):
+def vehicles(response: Response, db: Session = Depends(get_db)):
+    if SAVED_ONLY:
+        response.headers["X-AfterBadge-Mode"] = "saved"
     complaint_count = (
         select(func.count(Complaint.id)).where(Complaint.vehicle_id == Vehicle.id).scalar_subquery()
     )
@@ -95,7 +168,12 @@ def details(vehicle_id: int, db: Session = Depends(get_db)):
     vehicle = db.get(Vehicle, vehicle_id)
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found. Sync it first.")
-    return vehicle_details(db, vehicle)
+    report = vehicle_details(db, vehicle)
+    if SAVED_ONLY:
+        runs = set(db.scalars(select(AiRun.odi_number).distinct()))
+        for complaint in report["complaints"]:
+            complaint["has_run"] = complaint["odi_number"] in runs
+    return report
 
 @app.get("/api/compare")
 def compare(
@@ -120,12 +198,18 @@ async def sync(
     db: Session = Depends(get_db),
 ):
     # This endpoint is intended for localhost development only, NOT a public deployment.
-    if os.getenv("AUTOINSIGHT_ENABLE_SYNC", "true").lower() != "true":
+    if SAVED_ONLY or os.getenv("AUTOINSIGHT_ENABLE_SYNC", "true").lower() != "true":
         raise HTTPException(403, "Interactive data syncing is disabled")
     try:
         vehicle = await sync_vehicle(db, make, model, year)
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "NHTSA data could not be retrieved. Try again later.") from exc
+    except (httpx.HTTPError, ValueError, ImportError) as exc:
+        db.rollback()
+        saved = db.scalar(select(Vehicle).where(
+            Vehicle.year == year, Vehicle.make == normalize_name(make), Vehicle.model == normalize_name(model)
+        ))
+        if saved is not None:
+            return {**vehicle_details(db, saved), "fallback": True}
+        raise HTTPException(502, "Couldn’t load live NHTSA reports. Try again or open a saved vehicle.") from exc
     return vehicle_details(db, vehicle)
 
 
@@ -190,7 +274,7 @@ def analyze_complaint(
     rerun: bool = False,
     db: Session = Depends(get_db),
 ):
-    if os.getenv("AFTERBADGE_ENABLE_AI", "false").lower() != "true":
+    if SAVED_ONLY or os.getenv("AFTERBADGE_ENABLE_AI", "false").lower() != "true":
         raise HTTPException(403, "AI analysis is disabled.")
 
     complaint = find_complaint(db, odi_number)

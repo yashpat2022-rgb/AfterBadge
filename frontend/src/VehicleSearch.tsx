@@ -9,6 +9,8 @@ type VehicleSearchProps = {
   onChange: (selection: VehicleSelection) => void;
   onSearch: (event: FormEvent<HTMLFormElement>) => void;
   submitting: boolean;
+  savedOnly: boolean;
+  onImported: (id: number) => void;
 };
 
 type OptionResult = {
@@ -16,6 +18,7 @@ type OptionResult = {
   options: string[];
   error: boolean;
   incomplete: boolean;
+  fallback?: boolean;
 };
 
 const optionCache = new Map<string, { options: string[]; expires: number }>();
@@ -36,7 +39,7 @@ function useVehicleOptions(url: string | null, attempt: number) {
 
     async function load(requestUrl: string) {
       try {
-        const response = await fetch(requestUrl, { signal: controller.signal });
+        const response = await fetch(requestUrl, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error("Could not load vehicle options.");
         const data = await response.json();
         if (!controller.signal.aborted) {
@@ -45,7 +48,7 @@ function useVehicleOptions(url: string | null, attempt: number) {
             optionCache.set(requestUrl, { options, expires: Date.now() + OPTION_CACHE_MS });
             if (optionCache.size > 120) optionCache.delete(optionCache.keys().next().value!);
           }
-          setResult({ key, options, error: false, incomplete: data.incomplete === true });
+          setResult({ key, options, error: false, incomplete: data.incomplete === true, fallback: data.fallback === true });
         }
       } catch {
         if (!controller.signal.aborted) {
@@ -69,7 +72,7 @@ function includeSelection(options: string[], selection: string) {
 }
 
 export default function VehicleSearch({
-  selection, onChange, onSearch, submitting,
+  selection, onChange, onSearch, submitting, savedOnly, onImported,
 }: VehicleSearchProps) {
   const { year, make, model } = selection;
   const [attempt, setAttempt] = useState(0);
@@ -80,6 +83,7 @@ export default function VehicleSearch({
   const makes = useVehicleOptions(year ? endpoint + "?" + yearQuery : null, attempt);
   const models = useVehicleOptions(year && make ? endpoint + "?" + modelQuery : null, attempt);
   const hasError = years.error || makes.error || models.error;
+  const fallback = ("fallback" in makes && makes.fallback) || ("fallback" in models && models.fallback);
   const incomplete = makes.incomplete || models.incomplete;
 
   return (
@@ -135,15 +139,79 @@ export default function VehicleSearch({
           {submitting ? "Loading reports…" : "View reports"}
         </button>
       </form>
-      <p className="hint">
+      {savedOnly ? <ImportReports onImported={onImported} /> : <p className="hint">
         Saved vehicle searches open the existing report. To fetch fresh NHTSA data, use Refresh reports. Can’t find a trim? Try the model family, such as BMW 3 Series.
-      </p>
+      </p>}
       {(hasError || incomplete) && (
         <div className="vehicle-options-notice" role="status">
-          {hasError ? "Could not load vehicle options." : "Some vehicle options may be missing."}
+          {hasError ? "Could not load vehicle options." : fallback ? "Can’t reach NHTSA. Showing saved choices where available." : "Some vehicle options may be missing."}
           <button type="button" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
         </div>
       )}
     </>
+  );
+}
+
+function ImportReports({ onImported }: { onImported: (id: number) => void }) {
+  const [vehicle, setVehicle] = useState({ year: "", make: "", model: "" });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const { year, make, model } = vehicle;
+  const ready = Number(year) >= 1949 && Number(year) <= 2035 && make.trim() && model.trim();
+  const query = new URLSearchParams({ make: make.trim(), model: model.trim(), modelYear: year });
+  const types = ["complaints", "recalls"];
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError("");
+    try {
+      const files: Record<string, unknown> = {};
+      for (const type of types) {
+        const file = form.get(type);
+        if (!(file instanceof File) || file.size > 25000000) throw new Error("Choose files under 25 MB each.");
+        files[type] = JSON.parse(await file.text());
+      }
+      const response = await fetch("/api/import?" + new URLSearchParams(vehicle), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(files),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(typeof data.detail === "string" ? data.detail : "Check the vehicle and files.");
+      optionCache.clear();
+      onImported(data.id);
+    } catch (err) {
+      setError(err instanceof SyntaxError ? "Choose the original JSON files from NHTSA." :
+        err instanceof Error ? err.message : "Could not import reports.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details className="report-import">
+      <summary>Import a new vehicle from NHTSA</summary>
+      <p className="hint">Live updates are off. Enter the vehicle as NHTSA lists it, then open both links and save each page as a JSON file.</p>
+      <form onSubmit={submit}>
+        <fieldset disabled={busy}>
+          <div className="search-grid">
+            {(["year", "make", "model"] as const).map(field => (
+              <label key={field}>{field[0].toUpperCase() + field.slice(1)}
+                <input required value={vehicle[field]} maxLength={field === "year" ? 4 : 80}
+                  onChange={e => { setError(""); setVehicle({ ...vehicle, [field]: e.target.value }); }} />
+              </label>
+            ))}
+          </div>
+          {ready && <div key={query.toString()} className="file-list">
+            {types.map(type => <div key={type}>
+              <a href={`https://api.nhtsa.gov/${type}/${type}ByVehicle?${query}`} target="_blank" rel="noopener noreferrer">Open {type} ↗</a>
+              <input aria-label={type + " JSON file"} type="file" name={type} required />
+            </div>)}
+            <button className="secondary-button">{busy ? "Saving…" : "Add to garage"}</button>
+          </div>}
+        </fieldset>
+        {error && <p role="alert">{error}</p>}
+      </form>
+    </details>
   );
 }

@@ -740,3 +740,12 @@ a { color: var(--accent); text-underline-offset: .2em; }
   .logo span:last-child { display: inline; }
   .app-nav { grid-column: 1 / -1; justify-content: center; gap: 24px; }
 }
+
+.report-import { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); }
+.report-import summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.report-import fieldset { border: 0; margin: 12px 0 0; padding: 0; min-width: 0; }
+.report-import input { max-width: 100%; min-width: 0; color: inherit; font: inherit; }
+.report-import .search-grid input { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 10px; }
+.file-list, .file-list > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.file-list { margin-top: 16px; flex-direction: column; align-items: start; }
+.file-list a { min-width: 150px; }

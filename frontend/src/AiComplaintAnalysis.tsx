@@ -62,8 +62,8 @@ function RunDetails({ run, path, onReview }: {
 
 export default function AiComplaintAnalysis({
   odiNumber,
-  sourceUrl,
-}: { odiNumber: string; sourceUrl: string }) {
+  sourceUrl, savedOnly, hasRun,
+}: { odiNumber: string; sourceUrl: string; savedOnly: boolean; hasRun?: boolean }) {
   const panelId = "complaint-analysis-" + odiNumber;
   const path = "/api/complaints/" + encodeURIComponent(odiNumber);
   const [expanded, setExpanded] = useState(false);
@@ -130,17 +130,17 @@ export default function AiComplaintAnalysis({
     <>
       <div className="complaint-actions">
         <a href={sourceUrl} target="_blank" rel="noopener noreferrer">View original NHTSA record ↗</a>
-        <div className="ai-action-group">
+        {(!savedOnly || hasRun) && <div className="ai-action-group">
           <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
             onClick={() => expanded ? setExpanded(false) : void act("history")}
             aria-controls={panelId} aria-expanded={expanded}>
-            {expanded ? "Hide analysis" : "Run history"}
+            {expanded ? "Hide analysis" : savedOnly ? "View saved analysis" : "Run history"}
           </button>
-          <button type="button" className="complaint-ai-button" disabled={busy !== null}
+          {!savedOnly && <button type="button" className="complaint-ai-button" disabled={busy !== null}
             onClick={() => void act("analyze")} aria-controls={panelId}>
             Analyze with AI
-          </button>
-        </div>
+          </button>}
+        </div>}
       </div>
 
       <div id={panelId} className="ai-analysis" hidden={!expanded} aria-busy={busy !== null}>
@@ -158,8 +158,8 @@ export default function AiComplaintAnalysis({
                   {comparing ? "Show one run" : "Compare runs"}
                 </button>
               )}
-              <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
-                onClick={() => void act("rerun")}>Run again</button>
+              {!savedOnly && <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
+                onClick={() => void act("rerun")}>Run again</button>}
             </div>
           )}
         </header>

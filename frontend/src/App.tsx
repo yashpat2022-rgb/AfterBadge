@@ -10,6 +10,7 @@ import type { VehicleSelection } from "./VehicleSearch";
 
 type ComponentStat = { name: string; count: number };
 type Complaint = {
+  has_run?: boolean;
   odi_number: string;
   components: string[];
   summary: string;
@@ -100,10 +101,10 @@ function sortSaved(vehicles: VehicleSummary[], recent: number[]) {
   return [...vehicles].sort((a, b) => (positions.get(a.id) ?? Infinity) - (positions.get(b.id) ?? Infinity));
 }
 
-async function fetchSavedList(): Promise<VehicleSummary[]> {
+async function fetchSavedList() {
   const response = await fetch("/api/vehicles");
   if (!response.ok) throw new Error("Could not load saved vehicles.");
-  return response.json();
+  return { saved: await response.json() as VehicleSummary[], offline: response.headers.get("X-AfterBadge-Mode") === "saved" };
 }
 
 async function fetchReport(id: number, signal: AbortSignal): Promise<Vehicle> {
@@ -119,6 +120,7 @@ export default function App() {
   const [initialLoading, setInitialLoading] = useState(true);
   const [selection, setSelection] = useState<VehicleSelection>({ year: "", make: "", model: "" });
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
+  const [savedOnly, setSavedOnly] = useState(false);
   const [history, setHistory] = useState<VehicleSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -269,8 +271,9 @@ export default function App() {
     setListError("");
     async function openGarage() {
       try {
-        const saved = await fetchSavedList();
+        const { saved, offline } = await fetchSavedList();
         if (!active) return;
+        setSavedOnly(offline);
         setHistory(saved);
         const first = sortSaved(saved, readRecent())[0];
         if (first && navigationVersion.current === before) {
@@ -336,7 +339,9 @@ export default function App() {
         try { detail = (await response.json()).detail || detail; } catch { /* invalid response body */ }
         throw new Error(detail);
       }
-      const data: Vehicle = await response.json();
+      const data: Vehicle & { fallback?: boolean } = await response.json();
+      const fallbackMessage = `Couldn’t refresh ${vehicleTitle(data)}. Showing the last saved report.`;
+      if (data.fallback) setBackgroundNotice(fallbackMessage);
       reportCache.current.set(data.id, data);
       setHistory((previous) => [
         data, ...previous.filter((item) => item.id !== data.id),
@@ -344,7 +349,7 @@ export default function App() {
       if (refreshId !== undefined) {
         resetComparison();
         setVehicle((current) => current?.id === data.id ? data : current);
-        if (navigationVersion.current !== before) setBackgroundNotice(`${vehicleTitle(data)} refreshed.`);
+        if (!data.fallback && navigationVersion.current !== before) setBackgroundNotice(`${vehicleTitle(data)} refreshed.`);
       } else if (navigationVersion.current === before) {
         reportRequest.current?.abort();
         reportRequest.current = null;
@@ -357,7 +362,7 @@ export default function App() {
         setTab("problems");
         resetReportFilters();
         openGaragePane("overview");
-      } else {
+      } else if (!data.fallback) {
         setBackgroundNotice(`${vehicleTitle(data)} added to your garage.`);
       }
     } catch (failure) {
@@ -716,7 +721,7 @@ export default function App() {
               </div>
             </div>
           ) : garagePane === "overview" ? (
-            <Garage key="overview" vehicles={garageVehicles} vehicle={vehicle} loading={initialLoading || pendingVehicleId !== null}
+            <Garage savedOnly={savedOnly} key="overview" vehicles={garageVehicles} vehicle={vehicle} loading={initialLoading || pendingVehicleId !== null}
               pendingName={pendingVehicle ? vehicleTitle(pendingVehicle) : undefined}
               error={listError || reportError || error}
               onRetry={listError ? () => setGarageAttempt((attempt) => attempt + 1) : reportError && selectedVehicleId !== null ? () => void loadSaved(selectedVehicleId) : undefined}
@@ -727,10 +732,10 @@ export default function App() {
               <button type="button" className="garage-link garage-back" onClick={() => openGaragePane("overview")}>← Garage overview</button>
               <section className="page-heading">
                 <h1>Find a vehicle</h1>
-                <p>Choose a year, make, and model to load NHTSA reports.</p>
+                <p>{savedOnly ? "Choose a saved vehicle or import NHTSA reports below." : "Choose a year, make, and model to load NHTSA reports."}</p>
               </section>
               <section className="search-panel" aria-label="Vehicle search">
-                <VehicleSearch selection={selection} onChange={setSelection} onSearch={search}
+                <VehicleSearch savedOnly={savedOnly} onImported={id => { remember(id); openGaragePane("overview"); setGarageAttempt(n => n + 1); }} selection={selection} onChange={setSelection} onSearch={search}
                   submitting={initialLoading || loading} />
                 {loading && <p className="loading-notice" role="status">Fetching reports from NHTSA. You can keep browsing while this finishes.</p>}
                 {error && <ErrorMessage message={error} />}
@@ -753,7 +758,7 @@ export default function App() {
               </div>
               <div className="report-refresh">
                 <div className="fresh"><span>Last synced</span><strong>{formatSyncDate(vehicle.last_synced_at)}</strong></div>
-                <button type="button" className="secondary-button" disabled={loading} onClick={refreshVehicle}>{refreshingId === vehicle.id ? "Refreshing…" : "Refresh reports"}</button>
+                {!savedOnly && <button type="button" className="secondary-button" disabled={loading} onClick={refreshVehicle}>{refreshingId === vehicle.id ? "Refreshing…" : "Refresh reports"}</button>}
               </div>
             </div>
             <div className="metrics">
@@ -952,7 +957,7 @@ export default function App() {
                       <div className="tags"><span className="reported-parts-label">NHTSA parts</span>{activeComplaint.components.map((name) => <span className="tag" key={name}>{name}</span>)}</div>
                       <p className="complaint-original">{activeComplaint.summary || "No description provided."}</p>
                       {selectedPattern?.matched_phrases?.[activeComplaint.odi_number] && <p className="group-match"><strong>Matched phrase</strong> “{selectedPattern.matched_phrases[activeComplaint.odi_number]}”</p>}
-                      <AiComplaintAnalysis odiNumber={activeComplaint.odi_number} sourceUrl={activeComplaint.source_url} />
+                      <AiComplaintAnalysis savedOnly={savedOnly} hasRun={activeComplaint.has_run} odiNumber={activeComplaint.odi_number} sourceUrl={activeComplaint.source_url} />
                     </article>}
                   </div>
                 )}

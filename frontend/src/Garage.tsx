@@ -57,7 +57,7 @@ function counted(total: number | undefined, singular: string) {
 }
 
 export default function Garage({
-  vehicles, vehicle, loading, pendingName, error, onRetry, refreshing, refreshDisabled, onRefresh, onCompare, onOpen,
+  savedOnly, vehicles, vehicle, loading, pendingName, error, onRetry, refreshing, refreshDisabled, onRefresh, onCompare, onOpen,
 }: {
   vehicles: SavedVehicle[];
   vehicle: GarageReport | null;
@@ -66,6 +66,7 @@ export default function Garage({
   error: string;
   onRetry?: () => void;
   refreshing: boolean;
+  savedOnly: boolean;
   refreshDisabled: boolean;
   onRefresh: () => void;
   onCompare: (id?: number) => void;
@@ -93,10 +94,10 @@ export default function Garage({
             <div>
               <div className="micro-label">Saved vehicle</div>
               <h1>{vehicleTitle(vehicle)}</h1>
-              <p role={refreshing ? "status" : undefined}>{refreshing ? "Refreshing reports from NHTSA…" : `Last refreshed ${formatSyncDate(vehicle.last_synced_at)}`}</p>
+              <p role={refreshing ? "status" : undefined}>{refreshing ? "Refreshing reports from NHTSA…" : `${savedOnly ? "Saved NHTSA reports" : "Last refreshed"} ${formatSyncDate(vehicle.last_synced_at)}`}</p>
             </div>
             <div className="garage-heading-actions">
-              <button type="button" className="secondary-button" disabled={refreshDisabled} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh reports"}</button>
+              {!savedOnly && <button type="button" className="secondary-button" disabled={refreshDisabled} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh reports"}</button>}
               <button type="button" className="secondary-button" onClick={() => onCompare(vehicle.id)}>Compare this car</button>
             </div>
           </header>
