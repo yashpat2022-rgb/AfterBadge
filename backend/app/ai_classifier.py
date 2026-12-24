@@ -2,7 +2,7 @@ import json
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 from google import genai
 
 
@@ -38,24 +38,19 @@ def classification_profile():
     return {"model": MODEL, "prompt_prefix": PROMPT_PREFIX, "components": list(COMPONENTS)}
 
 
+def gemini_key():
+    return os.getenv("GEMINI_API_KEY") or dotenv_values(Path(__file__).resolve().parent.parent / ".env").get("GEMINI_API_KEY")
+
+
+def gemini_configured():
+    return bool(gemini_key())
+
+
 def create_gemini_client():
-    # Find the private .env file in our backend folder
-    env_path = Path(__file__).resolve().parent.parent / ".env"
-
-    # Load our environment variables
-    load_dotenv(env_path)
-
-    # Read the Gemini API key
-    api_key = os.getenv("GEMINI_API_KEY")
-
-    if not api_key:
+    key = gemini_key()
+    if not key:
         raise RuntimeError("Gemini API key not found in backend/.env")
-
-    # Create a Gemini client using our private key
-    client = genai.Client(api_key=api_key)
-
-    return client
-
+    return genai.Client(api_key=key, http_options={"timeout": 25000})
 
 
 def classify_complaint(complaint):

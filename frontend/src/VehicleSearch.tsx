@@ -1,3 +1,4 @@
+import { loadOptions } from "./lookup";
 import { useEffect, useState } from "react";
 import { groupMakes } from "./makeGroups";
 import type { FormEvent } from "react";
@@ -24,13 +25,14 @@ type OptionResult = {
 const optionCache = new Map<string, { options: string[]; expires: number }>();
 const OPTION_CACHE_MS = 15 * 60 * 1000;
 
-function useVehicleOptions(url: string | null, attempt: number) {
+function useVehicleOptions(url: string | null, attempt: number, savedOnly: boolean) {
   const [result, setResult] = useState<OptionResult | null>(null);
-  const key = url === null ? "" : url + "#" + attempt;
+  const cacheKey = (savedOnly ? "saved:" : "live:") + url;
+  const key = cacheKey + "#" + attempt;
 
   useEffect(() => {
     if (url === null) return;
-    const cached = optionCache.get(url);
+    const cached = optionCache.get(cacheKey);
     if (attempt === 0 && cached && cached.expires > Date.now()) {
       setResult({ key, options: cached.options, error: false, incomplete: false });
       return;
@@ -39,13 +41,11 @@ function useVehicleOptions(url: string | null, attempt: number) {
 
     async function load(requestUrl: string) {
       try {
-        const response = await fetch(requestUrl, { signal: controller.signal, cache: "no-store" });
-        if (!response.ok) throw new Error("Could not load vehicle options.");
-        const data = await response.json();
+        const data = await loadOptions(requestUrl, controller.signal, savedOnly);
         if (!controller.signal.aborted) {
           const options = Array.isArray(data.options) ? data.options.filter((value: unknown): value is string => typeof value === "string") : [];
           if (data.incomplete !== true && options.length > 0) {
-            optionCache.set(requestUrl, { options, expires: Date.now() + OPTION_CACHE_MS });
+            optionCache.set(cacheKey, { options, expires: Date.now() + OPTION_CACHE_MS });
             if (optionCache.size > 120) optionCache.delete(optionCache.keys().next().value!);
           }
           setResult({ key, options, error: false, incomplete: data.incomplete === true, fallback: data.fallback === true });
@@ -59,10 +59,10 @@ function useVehicleOptions(url: string | null, attempt: number) {
 
     void load(url);
     return () => controller.abort();
-  }, [key, url]);
+  }, [cacheKey, key, url, savedOnly]);
 
   if (url !== null && result?.key === key) return { ...result, loading: false };
-  const cached = url && attempt === 0 ? optionCache.get(url) : undefined;
+  const cached = url && attempt === 0 ? optionCache.get(cacheKey) : undefined;
   if (cached && cached.expires > Date.now()) return { options: cached.options, error: false, incomplete: false, loading: false };
   return { options: [], error: false, incomplete: false, loading: url !== null };
 }
@@ -79,9 +79,9 @@ export default function VehicleSearch({
   const endpoint = "/api/vehicle-options";
   const yearQuery = new URLSearchParams({ year });
   const modelQuery = new URLSearchParams({ year, make });
-  const years = useVehicleOptions(endpoint, attempt);
-  const makes = useVehicleOptions(year ? endpoint + "?" + yearQuery : null, attempt);
-  const models = useVehicleOptions(year && make ? endpoint + "?" + modelQuery : null, attempt);
+  const years = useVehicleOptions(endpoint, attempt, savedOnly);
+  const makes = useVehicleOptions(year ? endpoint + "?" + yearQuery : null, attempt, savedOnly);
+  const models = useVehicleOptions(year && make ? endpoint + "?" + modelQuery : null, attempt, savedOnly);
   const hasError = years.error || makes.error || models.error;
   const fallback = ("fallback" in makes && makes.fallback) || ("fallback" in models && models.fallback);
   const incomplete = makes.incomplete || models.incomplete;
@@ -139,7 +139,11 @@ export default function VehicleSearch({
           {submitting ? "Loading reports…" : "View reports"}
         </button>
       </form>
-      {savedOnly ? <ImportReports onImported={onImported} /> : <p className="hint">
+      {savedOnly ? (
+        new URLSearchParams(window.location.search).get("import") === "1"
+          ? <ImportReports onImported={onImported} />
+          : null
+      ) : <p className="hint">
         Saved vehicle searches open the existing report. To fetch fresh NHTSA data, use Refresh reports. Can’t find a trim? Try the model family, such as BMW 3 Series.
       </p>}
       {(hasError || incomplete) && (

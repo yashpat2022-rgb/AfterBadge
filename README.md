@@ -15,6 +15,14 @@ It pulls public complaints and recalls from the National Highway Traffic Safety 
 
 You'll need Python 3.11 or newer and Node.js 20 or newer. Open the project in VS Code and use two terminals.
 
+### Launch the whole demo on a Mac
+
+Once you have installed the dependencies below, double-click **Start AfterBadge.command** in the project folder. Leave the window open while using [AfterBadge](http://127.0.0.1:5174/). Press Control+C to stop the processes the launcher started.
+
+The launcher starts the Garage on port 8000, NHTSA lookups on 8001 and Gemini on 8002. All three use the same database. Gemini needs a key in the backend environment or its private .env file. Live searches and new analyses need network access to their respective providers. The service checks only test local configuration and availability. Saved reports, run history and corrections use the Garage directly.
+
+For development with a single API instead, use the two terminals below and leave VITE_SEPARATE_LOOKUP unset.
+
 ### Terminal 1: backend
 
 ```bash

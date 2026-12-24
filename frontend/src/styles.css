@@ -685,7 +685,6 @@ a { color: var(--accent); text-underline-offset: .2em; }
   color: var(--muted); background: transparent; border: 0; border-radius: 8px;
 }
 .garage-tools button:hover, .drawer-heading button:hover { background: #303236; color: var(--ink); }
-.garage-tools button[aria-expanded="true"] { background: #372a24; color: var(--accent); }
 .garage-tools .find-vehicle-action {
   display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
   width: auto; padding: 0 12px; background: var(--primary); color: #241711;
@@ -749,3 +748,198 @@ a { color: var(--accent); text-underline-offset: .2em; }
 .file-list, .file-list > div { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .file-list { margin-top: 16px; flex-direction: column; align-items: start; }
 .file-list a { min-width: 150px; }
+
+/* Keep source verification available without sending users to raw JSON by default. */
+.nhtsa-source-links { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 6px 12px; }
+.nhtsa-source-links .raw-source-link { color: var(--muted); font-size: 11px; font-weight: 400; }
+.nhtsa-source-links .raw-source-link:hover { color: var(--accent); }
+
+/* A quiet, centered first step before the vehicle workspace. */
+.welcome-main { flex: 1; display: grid; place-items: center; min-height: 100vh; min-height: 100svh; padding: 40px 24px; }
+.welcome-content { width: min(100%, 580px); text-align: center; }
+.welcome-logo { display: flex; align-items: center; justify-content: center; gap: clamp(10px, 2vw, 18px); margin: 0; color: var(--ink);
+  font: 650 clamp(38px, 7vw, 78px)/1.08 var(--font-ui); letter-spacing: -.055em; }
+.welcome-mark { flex: 0 0 auto; width: clamp(46px, 7vw, 76px); height: clamp(46px, 7vw, 76px);
+  font: 600 clamp(18px, 3vw, 31px) var(--font-ui); border-radius: clamp(8px, 1.5vw, 13px); letter-spacing: -.04em; }
+.welcome-content p { max-width: 490px; margin: 24px auto 32px; color: var(--muted); font-size: clamp(15px, 2vw, 17px); line-height: 1.65; }
+.welcome-cta { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 52px; padding: 7px 8px 7px 23px;
+  border: 1px solid var(--primary); border-radius: 999px; background: #262422; color: var(--ink); font: 650 17px/1.08 var(--font-ui); letter-spacing: -.055em;
+  transition: background 180ms ease, border-color 180ms ease, transform 180ms ease; }
+.welcome-cta > span { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: #3b2c24; color: var(--accent);
+  font-size: 19px; line-height: 1; transition: transform 180ms cubic-bezier(.2,.75,.3,1), background 180ms ease; }
+.welcome-cta:hover { background: #302824; border-color: var(--accent); }
+.welcome-cta:hover > span { transform: translateX(3px); background: #493328; }
+.welcome-cta:active { transform: scale(.98); }
+@media (prefers-reduced-motion: reduce) { .welcome-cta, .welcome-cta > span { transition: none; } .welcome-cta:hover > span, .welcome-cta:active { transform: none; } }
+
+/* Center the search within the available workspace, not behind the header/footer. */
+.find-main { display: flex; flex-direction: column; }
+.find-main > .garage { display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%; }
+.garage-find { width: 100%; margin-block: auto; padding-block: 32px; }
+.garage-find .page-heading { text-align: center; }
+@media (max-height: 540px) { .garage-find { padding-block: 20px; } }
+
+/* Garage uses a single labeled sliding switch, not a second destination. */
+.garage-tools .garage-switch { display: inline-flex; width: auto; flex: 0 0 auto; gap: 7px; padding: 0 7px; height: 36px;
+  align-items: center; color: var(--ink); background: transparent; border-radius: 7px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.garage-tools .garage-switch:hover { background: #292b2e; }
+.garage-switch-track { position: relative; display: block; flex: 0 0 auto; width: 37px; height: 22px; border-radius: 6px;
+  background: #414347; border: 1px solid #5b5d60; }
+.garage-switch-thumb { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 4px; background: var(--ink);
+  box-shadow: 0 1px 2px #0005; }
+.garage-switch[aria-checked="true"] .garage-switch-track { background: var(--primary); border-color: var(--primary); }
+.garage-switch[aria-checked="true"] .garage-switch-thumb { transform: translateX(15px); }
+@media (prefers-reduced-motion: no-preference) {
+  .garage-switch-track { transition: background 210ms ease, border-color 210ms ease; }
+  .garage-switch-thumb { transition: transform 260ms cubic-bezier(.22,.75,.25,1); }
+}
+@media (max-width: 420px) { .garage-tools .garage-switch { gap: 4px; padding-inline: 3px; font-size: 12px; } }
+
+
+/* Simplified report workspace */
+.vehicle-detail .metrics {
+  background: transparent;
+  border: 0;
+  border-block: 1px solid var(--line);
+  border-radius: 0;
+}
+.vehicle-detail .metric { padding: 15px 18px; gap: 5px; }
+.vehicle-detail .metric strong { font-size: 28px; }
+.vehicle-detail .metric:last-child strong { font-size: 22px; color: var(--muted); }
+.vehicle-detail .metric + .metric { border-left: 0; }
+.vehicle-detail .pattern-layout > .content-card,
+.vehicle-detail .pattern-layout > .mile-panel,
+.vehicle-detail #report-panel-recalls,
+.vehicle-detail .complaint-desk {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 18px 0;
+}
+.vehicle-detail .pattern-layout { gap: 0; }
+.vehicle-detail .pattern-layout > * + * { border-top: 1px solid var(--line); }
+.vehicle-detail .mile-panel h3 { font-family: var(--font-heading); font-size: 20px; line-height: 1.15; }
+.vehicle-detail .pattern-card { padding: 18px 0; gap: 9px; }
+.vehicle-detail .pattern-count { font-size: 13px; color: var(--ink); }
+.vehicle-detail .pattern-example { border-color: var(--line-strong); }
+.vehicle-detail .records { gap: 0; }
+.vehicle-detail .record {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  padding: 20px 0;
+}
+.vehicle-detail .record-top strong { font-size: 15px; }
+.vehicle-detail .record p { max-width: 90ch; }
+.vehicle-detail .tags { gap: 5px 9px; align-items: baseline; }
+.vehicle-detail .tag {
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  font-size: 12px;
+}
+.vehicle-detail .tag + .tag::before { content: "·"; margin-right: 9px; color: var(--muted); }
+.vehicle-detail .reported-parts-label { color: var(--ink); font-weight: 600; }
+.vehicle-detail .filter-chip {
+  background: transparent;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  padding: 8px 0;
+}
+.vehicle-detail .filter-chip span { color: var(--ink); }
+.vehicle-detail :is(.secondary-button, .pattern-button, .complaint-ai-button) {
+  min-height: 36px;
+  border-radius: 6px;
+  padding: 6px 11px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.vehicle-detail .complaint-ai-button:not(.ai-button-quiet) {
+  border-color: transparent;
+  background: var(--primary);
+  color: #241711;
+}
+.vehicle-detail .complaint-ai-button:not(.ai-button-quiet):hover:not(:disabled) { background: #e3a787; }
+.vehicle-detail :is(.secondary-button, .pattern-button, .ai-button-quiet) {
+  background: transparent;
+  border-color: var(--line-strong);
+  color: var(--ink);
+}
+.vehicle-detail :is(.secondary-button, .pattern-button, .ai-button-quiet):hover:not(:disabled),
+.vehicle-detail .ai-button-quiet:is([aria-expanded="true"], [aria-pressed="true"]) {
+  color: var(--accent);
+  border-color: var(--primary);
+  background: #312620;
+}
+.vehicle-detail .report-search { border-radius: 6px; }
+.vehicle-detail .card-heading select,
+.vehicle-detail .ai-field :is(input, select, textarea) { min-height: 36px; border-radius: 6px; }
+.ai-analysis {
+  border: 0;
+  border-top: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: transparent;
+  margin-top: 20px;
+  padding: 19px 0 0;
+  container-type: inline-size;
+}
+.ai-panel-header h4 { font-size: 19px; }
+.ai-history-count { font-size: 12px; }
+.ai-run-grid { margin-top: 16px; gap: 20px; }
+.ai-run-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0;
+}
+.ai-run-grid-compare .ai-run-column + .ai-run-column {
+  border-left: 1px solid var(--line);
+  padding-left: 16px;
+}
+@container (max-width: 480px) {
+  .ai-run-grid-compare { grid-template-columns: minmax(0, 1fr); }
+  .ai-run-grid-compare .ai-run-column + .ai-run-column {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+}
+@media (max-width: 690px) {
+  .ai-run-grid-compare .ai-run-column + .ai-run-column {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+}
+.ai-run-card-header h5 { font-size: 14px; color: var(--muted); font-weight: 600; }
+.ai-issues { gap: 0; margin: 10px 0 14px; }
+.ai-issues li {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 0;
+}
+.ai-issues li + li { border-top: 1px solid var(--line); }
+.ai-issues strong { color: var(--ink); font-size: 15px; }
+.ai-part-tag { color: var(--muted); background: transparent; border: 0; padding: 0; font-size: 12px; }
+.ai-analysis blockquote { border-color: var(--line-strong); margin-top: 8px; padding-left: 12px; font-size: 14px; }
+.ai-analysis .ai-uncertain { line-height: 1.5; }
+.ai-uncertain span { color: #ffd484; background: none; border: 0; padding: 0; font-weight: 600; }
+.ai-disclosure { margin-top: 0; padding-block: 12px; }
+.ai-disclosure summary { font-size: 13px; font-weight: 600; }
+.ai-disclosure-body { padding-top: 12px; }
+.ai-disclosure dl { font-size: 13px; line-height: 1.5; gap: 8px 12px; overflow-wrap: anywhere; }
+.ai-review fieldset { border: 0; padding: 0; margin-top: 8px; gap: 12px; }
+.ai-review legend { padding: 0; }
+.ai-panel-footer { border-top: 1px solid var(--line); padding-top: 12px; margin-top: 0; }
+@media (max-width: 440px) {
+  .vehicle-detail .metric { padding: 12px 8px; }
+  .vehicle-detail .metric strong { font-size: 24px; }
+  .vehicle-detail .metric:last-child strong { font-size: 20px; }
+}

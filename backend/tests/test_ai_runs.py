@@ -167,3 +167,38 @@ def test_review_rejects_wrong_run_bad_index_unlisted_part_and_invented_quote(his
         assert client.post(url, json={**original, **invalid}).status_code == 422
 
     assert client.get(PATH + "/ai-runs").json()["runs"][0]["reviews"] == []
+
+
+def test_garage_mode_does_not_disable_independently_configured_ai(history_app, monkeypatch):
+    client, _, calls = history_app
+    monkeypatch.setattr(main, "SAVED_ONLY", True)
+    monkeypatch.setattr(main, "gemini_configured", lambda: True)
+    status = client.get("/api/health").json()
+    assert status["ai_configured"] and not status["vehicle_lookup"]
+    vehicle_id = client.get("/api/vehicles").json()[0]["id"]
+    path = f"/api/vehicles/{vehicle_id}"
+    assert not client.get(path).json()["complaints"][0]["has_run"]
+    assert client.post(PATH + "/analyze").status_code == 200
+    assert client.get(path).json()["complaints"][0]["has_run"]
+    monkeypatch.setattr(main, "SAVED_ONLY", False)
+    monkeypatch.setenv("AFTERBADGE_ENABLE_AI", "false")
+    assert not client.get("/api/health").json()["ai_configured"]
+    assert client.get(path).json()["complaints"][0]["has_run"]
+    assert client.get(PATH + "/ai-runs").json()["runs"]
+    assert calls == [ORIGINAL]
+
+
+def test_all_complaints_use_their_own_text_and_cache(history_app):
+    client, engine, calls = history_app
+    with Session(engine) as db:
+        vehicle = Vehicle(make="SECOND", model="OTHER", year=2021)
+        vehicle.complaints.append(Complaint(odi_number="22222222", components="ENGINE",
+                                           summary="The engine stalled in traffic."))
+        db.add(vehicle)
+        db.commit()
+    for path in [PATH, "/api/complaints/22222222"]:
+        first = client.post(path + "/analyze").json()
+        assert not first["cached"]
+        assert client.post(path + "/analyze").json()["cached"]
+        assert client.get(path + "/ai-runs").json()["runs"] == [first["run"]]
+    assert calls == [ORIGINAL, "The engine stalled in traffic."]

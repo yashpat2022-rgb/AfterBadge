@@ -17,7 +17,7 @@ from .database import get_db, init_database
 from .models import AiRun, AiRunReview, Vehicle, Complaint, Recall
 from .service import component_names, normalize_name, store_vehicle, sync_vehicle, vehicle_details, compare_vehicles, utc_timestamp
 from .nhtsa import fetch_vehicle_options
-from .ai_classifier import classification_profile, classify_complaint
+from .ai_classifier import classification_profile, classify_complaint, gemini_configured
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -37,14 +37,17 @@ ai_request_lock = Lock()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173",
+                   "http://localhost:5174", "http://127.0.0.1:5174"],
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok",
+            "vehicle_lookup": not SAVED_ONLY and os.getenv("AUTOINSIGHT_ENABLE_SYNC", "true").lower() == "true",
+            "ai_configured": os.getenv("AFTERBADGE_ENABLE_AI", "false").lower() == "true" and gemini_configured()}
 
 @app.get("/api/vehicle-options")
 async def vehicle_options(
@@ -168,11 +171,16 @@ def details(vehicle_id: int, db: Session = Depends(get_db)):
     vehicle = db.get(Vehicle, vehicle_id)
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found. Sync it first.")
+    return report_with_history(db, vehicle)
+
+
+def report_with_history(db, vehicle):
     report = vehicle_details(db, vehicle)
-    if SAVED_ONLY:
-        runs = set(db.scalars(select(AiRun.odi_number).distinct()))
-        for complaint in report["complaints"]:
-            complaint["has_run"] = complaint["odi_number"] in runs
+    runs = set(db.scalars(select(AiRun.odi_number).join(
+        Complaint, Complaint.odi_number == AiRun.odi_number
+    ).where(Complaint.vehicle_id == vehicle.id).distinct()))
+    for complaint in report["complaints"]:
+        complaint["has_run"] = complaint["odi_number"] in runs
     return report
 
 @app.get("/api/compare")
@@ -208,9 +216,9 @@ async def sync(
             Vehicle.year == year, Vehicle.make == normalize_name(make), Vehicle.model == normalize_name(model)
         ))
         if saved is not None:
-            return {**vehicle_details(db, saved), "fallback": True}
+            return {**report_with_history(db, saved), "fallback": True}
         raise HTTPException(502, "Couldn’t load live NHTSA reports. Try again or open a saved vehicle.") from exc
-    return vehicle_details(db, vehicle)
+    return report_with_history(db, vehicle)
 
 
 
@@ -274,7 +282,7 @@ def analyze_complaint(
     rerun: bool = False,
     db: Session = Depends(get_db),
 ):
-    if SAVED_ONLY or os.getenv("AFTERBADGE_ENABLE_AI", "false").lower() != "true":
+    if os.getenv("AFTERBADGE_ENABLE_AI", "false").lower() != "true":
         raise HTTPException(403, "AI analysis is disabled.")
 
     complaint = find_complaint(db, odi_number)
@@ -303,7 +311,14 @@ def analyze_complaint(
     try:
         result = classify_complaint(complaint_text)
     except Exception as exc:
-        raise HTTPException(502, "AI classification failed. Please try again later.") from exc
+        code = getattr(exc, "code", None)
+        if code == 429:
+            raise HTTPException(429, "Gemini reached its request limit. Try again later.") from exc
+        if code in (401, 403):
+            raise HTTPException(503, "Gemini rejected the server credentials. Check the API key.") from exc
+        if isinstance(exc, (httpx.TransportError, TimeoutError)):
+            raise HTTPException(503, "The AI service couldn’t reach Gemini. Try again later.") from exc
+        raise HTTPException(502, "No new AI result was saved. Try again later.") from exc
 
     run = AiRun(
         odi_number=odi_number,

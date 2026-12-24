@@ -1,3 +1,5 @@
+import NhtsaSourceLinks from "./NhtsaSourceLinks";
+import { lookupAvailable, separateLookup, syncReports } from "./lookup";
 import { bands, compareText, groupMiles, matches } from "./insights";
 import { Mileage, ReportActions } from "./ReportTools";
 import { useMemo, useEffect, useRef, useState } from "react";
@@ -84,7 +86,7 @@ function ErrorMessage({ message }: { message: string }) {
 }
 
 type View = "garage" | "compare";
-type GaragePane = "overview" | "find" | "report";
+type GaragePane = "welcome" | "overview" | "find" | "report";
 const RECENT_KEY = "afterbadge.recentVehicles.v1";
 
 function readRecent(): number[] {
@@ -115,12 +117,35 @@ async function fetchReport(id: number, signal: AbortSignal): Promise<Vehicle> {
 
 export default function App() {
   const [view, setView] = useState<View>("garage");
-  const [garagePane, setGaragePane] = useState<GaragePane>("overview");
+  const [garagePane, setGaragePane] = useState<GaragePane>("welcome");
   const [recent, setRecent] = useState(readRecent);
   const [initialLoading, setInitialLoading] = useState(true);
   const [selection, setSelection] = useState<VehicleSelection>({ year: "", make: "", model: "" });
   const [vehicle, setVehicle] = useState<Vehicle | null>(null);
   const [savedOnly, setSavedOnly] = useState(false);
+  const [savedRuns, setSavedRuns] = useState<Set<string>>(() => new Set());
+  const [aiReady, setAiReady] = useState(false);
+  const [lookupOnline, setLookupOnline] = useState(false);
+  const savedReportsOnly = separateLookup ? !lookupOnline : savedOnly;
+
+  useEffect(() => {
+    let active = true;
+    async function check() {
+      const [online, ai] = await Promise.all([lookupAvailable(), lookupAvailable("ai")]);
+      if (active) {
+        setLookupOnline(online);
+        setAiReady(ai);
+      }
+    }
+    void check();
+    const timer = window.setInterval(check, 10000);
+    window.addEventListener("focus", check);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+    };
+  }, []);
   const [history, setHistory] = useState<VehicleSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -266,7 +291,6 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    const before = navigationVersion.current;
     setInitialLoading(true);
     setListError("");
     async function openGarage() {
@@ -275,11 +299,6 @@ export default function App() {
         if (!active) return;
         setSavedOnly(offline);
         setHistory(saved);
-        const first = sortSaved(saved, readRecent())[0];
-        if (first && navigationVersion.current === before) {
-          setSelection({ make: first.make, model: first.model, year: String(first.year) });
-          void loadSaved(first.id);
-        }
       } catch (failure) {
         if (active) setListError(failure instanceof Error ? failure.message : "Could not load saved vehicles.");
       } finally {
@@ -333,7 +352,7 @@ export default function App() {
     setRefreshingId(refreshId ?? null);
     try {
       const params = new URLSearchParams({ year, make, model });
-      const response = await fetch(`/api/vehicles/sync?${params}`, { method: "POST" });
+      const response = await syncReports(params);
       if (!response.ok) {
         let detail = "Unable to retrieve this vehicle from NHTSA.";
         try { detail = (await response.json()).detail || detail; } catch { /* invalid response body */ }
@@ -366,6 +385,11 @@ export default function App() {
         setBackgroundNotice(`${vehicleTitle(data)} added to your garage.`);
       }
     } catch (failure) {
+      if (refreshId !== undefined && separateLookup && !(await lookupAvailable())) {
+        setLookupOnline(false);
+        setBackgroundNotice("Live updates paused. Your saved report is still available.");
+        return;
+      }
       const message = failure instanceof Error ? failure.message : "Request failed.";
       if (navigationVersion.current === before) setError(message);
       else setBackgroundNotice(`Could not load ${year} ${make} ${model}: ${message}`);
@@ -389,6 +413,10 @@ export default function App() {
       entry.make.toUpperCase() === make.toUpperCase() && entry.model.toUpperCase() === model.toUpperCase());
     if (existing) {
       await chooseSaved(existing.id, "overview");
+      return;
+    }
+    if (savedReportsOnly) {
+      setError("Live updates paused. Choose a vehicle from your Garage.");
       return;
     }
     await syncVehicle(selection);
@@ -511,6 +539,30 @@ export default function App() {
   }, [drawerOpen]);
   const garageVehicles = sortSaved(history, recent);
 
+  // The introduction is a separate screen; the Garage stays out of the
+  // way until the visitor chooses to begin.
+  if (view === "garage" && garagePane === "welcome") {
+    return (
+      <div className="page welcome-page">
+        <GarageStartup />
+        <main className="welcome-main" id="main" tabIndex={-1}>
+          <div className="welcome-content">
+            <h1 className="welcome-logo">
+              <span className="logo-mark welcome-mark" aria-hidden="true">AB</span>
+              <span>AfterBadge</span>
+            </h1>
+            <p>Explore vehicle complaints, recalls and recurring issues using public NHTSA data. Compare vehicles and use AI to make sense of owner reports.</p>
+            <button type="button" className="welcome-cta" onClick={() => {
+              setSelection({ year: "", make: "", model: "" });
+              openGaragePane("find");
+              requestAnimationFrame(() => document.getElementById("main")?.focus({ preventScroll: true }));
+            }}>Let's go <span aria-hidden="true">→</span></button>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className={drawerOpen ? "page drawer-open" : "page"}>
       <GarageStartup />
@@ -518,11 +570,10 @@ export default function App() {
       <header className="app-header">
         <div className="header wrap">
           <div className="garage-tools">
-            <button type="button" ref={drawerToggle} aria-expanded={drawerOpen} aria-controls="garage-drawer"
-              aria-label="Saved vehicles" title={drawerOpen ? "Hide saved vehicles" : "Show saved vehicles"} onClick={() => setDrawerOpen(open => !open)}>
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true">
-                <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M10 4v16" strokeLinecap="round"/>
-              </svg>
+            <button type="button" className="garage-switch" ref={drawerToggle} role="switch" aria-checked={drawerOpen} aria-controls="garage-drawer"
+              title={drawerOpen ? "Close Garage" : "Open Garage"} onClick={() => setDrawerOpen(open => !open)}>
+              <span className="garage-switch-track" aria-hidden="true"><span className="garage-switch-thumb" /></span>
+              <span>Garage</span>
             </button>
             <button type="button" className="find-vehicle-action" onClick={findVehicle}>
               <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
@@ -531,13 +582,11 @@ export default function App() {
               Find a vehicle
             </button>
           </div>
-          <button type="button" className="logo" onClick={() => openGaragePane("overview")} aria-label="AfterBadge home">
+          <button type="button" className="logo" onClick={() => { setSelection({ year: "", make: "", model: "" }); findVehicle(); }} aria-label="AfterBadge home">
             <span className="logo-mark" aria-hidden="true">AB</span>
             <span>AfterBadge</span>
           </button>
           <nav className="app-nav" aria-label="Main">
-            <button type="button" aria-current={view === "garage" ? "page" : undefined}
-              onClick={() => openGaragePane("overview")}>Garage</button>
             <button type="button" aria-current={view === "compare" ? "page" : undefined}
               onClick={() => openCompare()}>Compare</button>
           </nav>
@@ -553,7 +602,7 @@ export default function App() {
           onSelect={id => { closeDrawer(); selectFromSidebar(id); }}
           onCompare={() => { closeDrawer(); openCompare(); }} />
       </div>
-      <main ref={reportArea} className="garage-main" id="main" tabIndex={-1}>
+      <main ref={reportArea} className={view === "garage" && garagePane === "find" ? "garage-main find-main" : "garage-main"} id="main" tabIndex={-1}>
         <div className="garage">
           {backgroundNotice && <div className="garage-notice"><p role="status">{backgroundNotice}</p>
             <button type="button" aria-label="Dismiss update" onClick={() => setBackgroundNotice("")}>×</button></div>}
@@ -721,23 +770,23 @@ export default function App() {
               </div>
             </div>
           ) : garagePane === "overview" ? (
-            <Garage savedOnly={savedOnly} key="overview" vehicles={garageVehicles} vehicle={vehicle} loading={initialLoading || pendingVehicleId !== null}
+            <Garage savedOnly={savedReportsOnly} key="overview" vehicles={garageVehicles} vehicle={vehicle} loading={initialLoading || pendingVehicleId !== null}
               pendingName={pendingVehicle ? vehicleTitle(pendingVehicle) : undefined}
               error={listError || reportError || error}
               onRetry={listError ? () => setGarageAttempt((attempt) => attempt + 1) : reportError && selectedVehicleId !== null ? () => void loadSaved(selectedVehicleId) : undefined}
               refreshing={vehicle?.id === refreshingId} refreshDisabled={loading}
               onRefresh={refreshVehicle} onCompare={openCompare} onOpen={openReportSection} />
           ) : garagePane === "find" ? (
-            <div className="garage-detail garage-inner pane-enter" key="find">
-              <button type="button" className="garage-link garage-back" onClick={() => openGaragePane("overview")}>← Garage overview</button>
+            <div className="garage-detail garage-inner garage-find pane-enter" key="find">
               <section className="page-heading">
                 <h1>Find a vehicle</h1>
-                <p>{savedOnly ? "Choose a saved vehicle or import NHTSA reports below." : "Choose a year, make, and model to load NHTSA reports."}</p>
+                <p>{savedReportsOnly ? "Live updates paused. Choose a saved vehicle." : "Choose a year, make, and model to load NHTSA reports."}</p>
               </section>
               <section className="search-panel" aria-label="Vehicle search">
-                <VehicleSearch savedOnly={savedOnly} onImported={id => { remember(id); openGaragePane("overview"); setGarageAttempt(n => n + 1); }} selection={selection} onChange={setSelection} onSearch={search}
+                <VehicleSearch savedOnly={savedReportsOnly} onImported={id => { remember(id); openGaragePane("overview"); resetReportFilters(); setTab("problems"); void loadSaved(id); setGarageAttempt(n => n + 1); }} selection={selection} onChange={setSelection} onSearch={search}
                   submitting={initialLoading || loading} />
                 {loading && <p className="loading-notice" role="status">Fetching reports from NHTSA. You can keep browsing while this finishes.</p>}
+                {listError && <div className="garage-error"><ErrorMessage message={listError} /><button type="button" className="secondary-button" onClick={() => setGarageAttempt(n => n + 1)}>Try again</button></div>}
                 {error && <ErrorMessage message={error} />}
               </section>
             </div>
@@ -757,8 +806,8 @@ export default function App() {
                 <ReportActions key={vehicle.id} vehicle={vehicle} groups={groups} />
               </div>
               <div className="report-refresh">
-                <div className="fresh"><span>Last synced</span><strong>{formatSyncDate(vehicle.last_synced_at)}</strong></div>
-                {!savedOnly && <button type="button" className="secondary-button" disabled={loading} onClick={refreshVehicle}>{refreshingId === vehicle.id ? "Refreshing…" : "Refresh reports"}</button>}
+                <div className="fresh"><span>{savedReportsOnly ? "Saved report" : "Last synced"}</span><strong>{formatSyncDate(vehicle.last_synced_at)}</strong></div>
+                {!savedReportsOnly && <button type="button" className="secondary-button" disabled={loading} onClick={refreshVehicle}>{refreshingId === vehicle.id ? "Refreshing…" : "Refresh reports"}</button>}
               </div>
             </div>
             <div className="metrics">
@@ -837,13 +886,8 @@ export default function App() {
                                 Sample quote
                               </span>
                               <p>“{p.examples[0].matched_phrase}”</p>
-                              <a
-                                href={p.examples[0].source_url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                Original ODI #{p.examples[0].odi_number} ↗
-                              </a>
+                              <NhtsaSourceLinks id={p.examples[0].odi_number} rawUrl={p.examples[0].source_url}
+                                label={`Original ODI #${p.examples[0].odi_number}`} />
                             </div>
                           )}
                           <button
@@ -945,7 +989,7 @@ export default function App() {
                       {complaints.slice(0, complaintLimit).map((c) => (
                         <button type="button" key={c.odi_number} aria-current={activeComplaint?.odi_number === c.odi_number ? "true" : undefined}
                           onClick={() => selectComplaint(c.odi_number)} className="complaint-row">
-                          <span className="complaint-row-top"><strong>ODI #{c.odi_number}</strong><span>{c.date_filed || "Date unavailable"}</span></span>
+                          <span className="complaint-row-top"><strong>ODI #{c.odi_number}{(c.has_run || savedRuns.has(c.odi_number)) && <small className="saved-ai-label"> · AI saved</small>}</strong><span>{c.date_filed || "Date unavailable"}</span></span>
                           <span className="complaint-row-label">{c.components.join(" · ") || "Uncategorized"}</span>
                           <span className="complaint-row-preview">{c.summary || "No description provided."}</span>
                         </button>
@@ -957,7 +1001,7 @@ export default function App() {
                       <div className="tags"><span className="reported-parts-label">NHTSA parts</span>{activeComplaint.components.map((name) => <span className="tag" key={name}>{name}</span>)}</div>
                       <p className="complaint-original">{activeComplaint.summary || "No description provided."}</p>
                       {selectedPattern?.matched_phrases?.[activeComplaint.odi_number] && <p className="group-match"><strong>Matched phrase</strong> “{selectedPattern.matched_phrases[activeComplaint.odi_number]}”</p>}
-                      <AiComplaintAnalysis savedOnly={savedOnly} hasRun={activeComplaint.has_run} odiNumber={activeComplaint.odi_number} sourceUrl={activeComplaint.source_url} />
+                      <AiComplaintAnalysis aiReady={aiReady} key={activeComplaint.odi_number} onResult={id => setSavedRuns(previous => new Set(previous).add(id))} hasRun={activeComplaint.has_run || savedRuns.has(activeComplaint.odi_number)} odiNumber={activeComplaint.odi_number} sourceUrl={activeComplaint.source_url} />
                     </article>}
                   </div>
                 )}
@@ -1000,13 +1044,7 @@ export default function App() {
                           <b>Remedy:</b> {r.remedy}
                         </p>
                       )}
-                      <a
-                        href={r.source_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        View official campaign ↗
-                      </a>
+                      <NhtsaSourceLinks id={r.campaign_number} rawUrl={r.source_url} label="View official campaign" />
                     </article>
                   ))}
                 </div>

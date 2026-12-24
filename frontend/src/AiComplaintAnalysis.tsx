@@ -1,3 +1,5 @@
+import NhtsaSourceLinks from "./NhtsaSourceLinks";
+import { aiOrigin } from "./lookup";
 import { useState } from "react";
 import AiRunReviewPanel from "./AiRunReviewPanel";
 import type { AiReview, AiRun } from "./AiRunReviewPanel";
@@ -36,17 +38,21 @@ function RunDetails({ run, path, onReview }: {
                   <span className="ai-part-tag">{component === "unknown" ? "Part unknown" : component.replace(/_/g, " ")}</span>
                 </div>
                 <blockquote>“{evidence}”</blockquote>
-                {reason ? <p className="ai-uncertain"><span>Low confidence</span> {reason}</p>
-                  : <p className="ai-analysis-note">No uncertainty flagged. Check the quote before relying on this label.</p>}
+                {reason && <p className="ai-uncertain"><span>Needs review</span> {reason}</p>}
               </li>
             );
           })}
         </ul>
       )}
       <details className="ai-disclosure ai-run-details">
-        <summary>Report and run details</summary>
+        <summary>Original complaint used for this run</summary>
         <div className="ai-disclosure-body">
           <blockquote>{run.complaint_text}</blockquote>
+        </div>
+      </details>
+      <details className="ai-disclosure ai-run-details">
+        <summary>Technical details</summary>
+        <div className="ai-disclosure-body">
           <dl>
             <dt>Model</dt><dd>{run.model}</dd>
             <dt>NHTSA tags</dt><dd>{run.reported_components.join(", ") || "None"}</dd>
@@ -62,8 +68,8 @@ function RunDetails({ run, path, onReview }: {
 
 export default function AiComplaintAnalysis({
   odiNumber,
-  sourceUrl, savedOnly, hasRun,
-}: { odiNumber: string; sourceUrl: string; savedOnly: boolean; hasRun?: boolean }) {
+  sourceUrl, hasRun, aiReady, onResult,
+}: { odiNumber: string; sourceUrl: string; hasRun?: boolean; aiReady: boolean; onResult: (id: string) => void }) {
   const panelId = "complaint-analysis-" + odiNumber;
   const path = "/api/complaints/" + encodeURIComponent(odiNumber);
   const [expanded, setExpanded] = useState(false);
@@ -98,11 +104,26 @@ export default function AiComplaintAnalysis({
       }
       let selectedRun: AiRun | null = null;
       if (action === "analyze" || action === "rerun") {
-        const result = await getJson<{ run: AiRun | null; cached: boolean }>(
-          path + "/analyze" + (action === "rerun" ? "?rerun=true" : ""), "POST",
-        );
-        selectedRun = result.run;
-        setNotice(!selectedRun ? "No complaint text to analyze." : result.cached ? "" : "Run saved.");
+        try {
+          const result = await getJson<{ run: AiRun | null; cached: boolean }>(
+            aiOrigin + path + "/analyze" + (action === "rerun" ? "?rerun=true" : ""), "POST",
+          );
+          selectedRun = result.run;
+          if (selectedRun) onResult(odiNumber);
+          setNotice(!selectedRun ? "No complaint text to analyze." : result.cached ? "Showing saved analysis." : "Run saved.");
+        } catch (failure) {
+          const message = failure instanceof TypeError ? "AfterBadge lost its connection to the local AI service." :
+            failure instanceof Error ? failure.message : "Couldn’t run analysis.";
+          const saved = await getJson<RunPage>(path + "/ai-runs");
+          if (!saved.runs.length) throw new Error(message);
+          setRuns(saved.runs);
+          setNextBeforeId(saved.next_before_id);
+          setLeft(saved.runs[0].id);
+          setRight(saved.runs[1]?.id ?? null);
+          setComparing(false);
+          setNotice(message + " Showing the last saved analysis.");
+          return;
+        }
       }
       const page = await getJson<RunPage>(path + "/ai-runs");
       setRuns(page.runs);
@@ -129,18 +150,18 @@ export default function AiComplaintAnalysis({
   return (
     <>
       <div className="complaint-actions">
-        <a href={sourceUrl} target="_blank" rel="noopener noreferrer">View original NHTSA record ↗</a>
-        {(!savedOnly || hasRun) && <div className="ai-action-group">
+        <NhtsaSourceLinks id={odiNumber} rawUrl={sourceUrl} label="View original NHTSA record" />
+        <div className="ai-action-group">
           <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
             onClick={() => expanded ? setExpanded(false) : void act("history")}
             aria-controls={panelId} aria-expanded={expanded}>
-            {expanded ? "Hide analysis" : savedOnly ? "View saved analysis" : "Run history"}
+            {expanded ? "Hide analysis" : hasRun || runs.length ? "View saved analysis" : "Run history"}
           </button>
-          {!savedOnly && <button type="button" className="complaint-ai-button" disabled={busy !== null}
+          {aiReady ? <button type="button" className="complaint-ai-button" disabled={busy !== null}
             onClick={() => void act("analyze")} aria-controls={panelId}>
-            Analyze with AI
-          </button>}
-        </div>}
+            {busy === "analyze" ? "Analyzing…" : "Analyze with AI"}
+          </button> : <span className="ai-analysis-note" role="status">New AI runs paused</span>}
+        </div>
       </div>
 
       <div id={panelId} className="ai-analysis" hidden={!expanded} aria-busy={busy !== null}>
@@ -158,7 +179,7 @@ export default function AiComplaintAnalysis({
                   {comparing ? "Show one run" : "Compare runs"}
                 </button>
               )}
-              {!savedOnly && <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
+              {aiReady && <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
                 onClick={() => void act("rerun")}>Run again</button>}
             </div>
           )}
@@ -201,7 +222,7 @@ export default function AiComplaintAnalysis({
               )}
             </div>
             <footer className="ai-panel-footer">
-              <p className="ai-analysis-note">AI labels describe symptoms, not confirmed causes.</p>
+              <p className="ai-analysis-note">AI labels describe symptoms, not confirmed causes. Check the supporting quote before relying on a label.</p>
               {nextBeforeId !== null && (
                 <button type="button" className="complaint-ai-button ai-button-quiet" disabled={busy !== null}
                   onClick={() => void act("older")}>Load older runs</button>
