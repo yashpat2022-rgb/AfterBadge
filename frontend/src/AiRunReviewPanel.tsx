@@ -153,7 +153,7 @@ export default function AiRunReviewPanel({ run, path, onSaved }: {
               <textarea required maxLength={2000} rows={2}
                 value={evidence} onChange={(event) => setEvidence(event.target.value)} />
             </label>
-            <label className="ai-field">Note (optional) <textarea maxLength={1000} rows={2}
+            <label className="ai-field">Note (optional) <textarea placeholder="Avoid names or personal details" maxLength={1000} rows={2}
               value={note} onChange={(event) => setNote(event.target.value)} /></label>
             {error && <p role="alert">{error}</p>}
             <div className="ai-action-group">

@@ -6,25 +6,34 @@ import re
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from typing import Literal
+from pathlib import Path
 import httpx
 from threading import Lock
 from fastapi import Depends, FastAPI, HTTPException, Query, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from .database import get_db, init_database
-from .models import AiRun, AiRunReview, Vehicle, Complaint, Recall
+from .models import AiRun, AiRunReview, Vehicle, Complaint, Recall, VisitorGarage, VisitorRun
+from . import security
 from .service import component_names, normalize_name, store_vehicle, sync_vehicle, vehicle_details, compare_vehicles, utc_timestamp
 from .nhtsa import fetch_vehicle_options
 from .ai_classifier import classification_profile, classify_complaint, gemini_configured
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    security.validate_public_config()
     init_database()
     yield
 
-app = FastAPI(title="AfterBadge API", version="0.3.0", lifespan=lifespan)
+app = FastAPI(title="AfterBadge API", version="0.3.0", lifespan=lifespan,
+              docs_url=None if security.PUBLIC_MODE else "/docs",
+              redoc_url=None if security.PUBLIC_MODE else "/redoc",
+              openapi_url=None if security.PUBLIC_MODE else "/openapi.json")
+
+app.middleware("http")(security.public_middleware)
 
 # Limit Gemini requests during local development
 AI_REQUEST_LIMIT = 10
@@ -37,11 +46,31 @@ ai_request_lock = Lock()
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173",
+    allow_origins=[] if security.PUBLIC_MODE else ["http://localhost:5173", "http://127.0.0.1:5173",
                    "http://localhost:5174", "http://127.0.0.1:5174"],
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+def owned_vehicle(db, vehicle_id, scope):
+    if scope is not None and db.get(VisitorGarage, (scope, vehicle_id)) is None:
+        return None
+    return db.get(Vehicle, vehicle_id)
+
+
+def save_to_garage(db, vehicle, scope):
+    if scope is not None:
+        db.execute(text("INSERT INTO visitor_garage (scope, vehicle_id) VALUES (:scope, :id) "
+                        "ON CONFLICT (scope, vehicle_id) DO NOTHING"),
+                   {"scope": scope, "id": vehicle.id})
+        db.commit()
+
+
+def owned_runs(query, scope):
+    if scope is not None:
+        query = query.join(VisitorRun, VisitorRun.run_id == AiRun.id).where(VisitorRun.scope == scope)
+    return query
+
 
 @app.get("/api/health")
 def health():
@@ -55,6 +84,7 @@ async def vehicle_options(
     year: int | None = Query(default=None, ge=MIN_MODEL_YEAR, le=MAX_MODEL_YEAR),
     make: str | None = Query(default=None, min_length=1, max_length=80),
     db: Session = Depends(get_db),
+    scope: str | None = Depends(security.visitor_scope),
 ):
     if year is None and make is not None:
         raise HTTPException(422, "Choose a model year first.")
@@ -65,6 +95,7 @@ async def vehicle_options(
         return {"options": [str(value) for value in range(latest, MIN_MODEL_YEAR - 1, -1)]}
 
     if not SAVED_ONLY:
+        security.consume_quota(db, scope, "catalog")
         try:
             options, incomplete = await fetch_vehicle_options(year, make)
         except (httpx.HTTPError, ValueError, ImportError):
@@ -73,22 +104,24 @@ async def vehicle_options(
             if not incomplete:
                 response.headers["Cache-Control"] = "private, max-age=300"
                 return {"options": options, "incomplete": False}
-            saved = saved_options(db, year, make)
+            saved = saved_options(db, year, make, scope)
             response.headers["Cache-Control"] = "no-store"
             return {"options": sorted(set(options).union(saved)), "incomplete": True}
 
     response.headers["Cache-Control"] = "no-store"
-    return {"options": saved_options(db, year, make), "incomplete": not SAVED_ONLY,
+    return {"options": saved_options(db, year, make, scope), "incomplete": not SAVED_ONLY,
             "fallback": not SAVED_ONLY}
 
 
-def saved_options(db: Session, year: int | None, make: str | None) -> list[str]:
+def saved_options(db: Session, year: int | None, make: str | None, scope: str | None = None) -> list[str]:
     if year is None:
         query = select(Vehicle.year).order_by(Vehicle.year.desc())
     elif make is None:
         query = select(Vehicle.make).where(Vehicle.year == year).order_by(Vehicle.make)
     else:
         query = select(Vehicle.model).where(Vehicle.year == year, Vehicle.make == make).order_by(Vehicle.model)
+    if scope is not None:
+        query = query.join(VisitorGarage, VisitorGarage.vehicle_id == Vehicle.id).where(VisitorGarage.scope == scope)
     return [str(value) for value in db.scalars(query.distinct())]
 
 
@@ -110,8 +143,8 @@ def read_records(payload: dict) -> list[dict]:
 def import_reports(files: ReportFiles, year: int = Query(ge=MIN_MODEL_YEAR, le=MAX_MODEL_YEAR),
                    make: str = Query(min_length=1, max_length=80),
                    model: str = Query(min_length=1, max_length=120), db: Session = Depends(get_db)):
-    if not SAVED_ONLY:
-        raise HTTPException(403, "File import is only available in saved mode.")
+    if security.PUBLIC_MODE or not SAVED_ONLY:
+        raise HTTPException(403, "File import is only available in local saved mode.")
     make, model = normalize_name(make), normalize_name(model)
     complaints, recalls = read_records(files.complaints), read_records(files.recalls)
     if not (complaints or recalls) or not make or not model:
@@ -142,7 +175,8 @@ def import_reports(files: ReportFiles, year: int = Query(ge=MIN_MODEL_YEAR, le=M
 
 
 @app.get("/api/vehicles")
-def vehicles(response: Response, db: Session = Depends(get_db)):
+def vehicles(response: Response, db: Session = Depends(get_db), scope: str | None = Depends(security.visitor_scope)):
+    security.consume_quota(db, scope, "read")
     if SAVED_ONLY:
         response.headers["X-AfterBadge-Mode"] = "saved"
     complaint_count = (
@@ -151,12 +185,12 @@ def vehicles(response: Response, db: Session = Depends(get_db)):
     recall_count = (
         select(func.count(Recall.id)).where(Recall.vehicle_id == Vehicle.id).scalar_subquery()
     )
-    rows = db.execute(
-        select(Vehicle, complaint_count, recall_count).order_by(
-            Vehicle.last_synced_at.is_(None), Vehicle.last_synced_at.desc(),
-            Vehicle.year.desc(), Vehicle.make, Vehicle.model,
-        )
-    ).all()
+    query = select(Vehicle, complaint_count, recall_count).order_by(
+        Vehicle.last_synced_at.is_(None), Vehicle.last_synced_at.desc(),
+        Vehicle.year.desc(), Vehicle.make, Vehicle.model)
+    if scope is not None:
+        query = query.join(VisitorGarage, VisitorGarage.vehicle_id == Vehicle.id).where(VisitorGarage.scope == scope)
+    rows = db.execute(query).all()
     return [
         {
             "id": v.id, "make": v.make, "model": v.model, "year": v.year,
@@ -167,18 +201,20 @@ def vehicles(response: Response, db: Session = Depends(get_db)):
 
 
 @app.get("/api/vehicles/{vehicle_id}")
-def details(vehicle_id: int, db: Session = Depends(get_db)):
-    vehicle = db.get(Vehicle, vehicle_id)
+def details(vehicle_id: int, db: Session = Depends(get_db), scope: str | None = Depends(security.visitor_scope)):
+    security.consume_quota(db, scope, "read")
+    vehicle = owned_vehicle(db, vehicle_id, scope)
     if vehicle is None:
         raise HTTPException(404, "Vehicle not found. Sync it first.")
-    return report_with_history(db, vehicle)
+    return report_with_history(db, vehicle, scope)
 
 
-def report_with_history(db, vehicle):
+def report_with_history(db, vehicle, scope=None):
     report = vehicle_details(db, vehicle)
-    runs = set(db.scalars(select(AiRun.odi_number).join(
+    query = select(AiRun.odi_number).join(
         Complaint, Complaint.odi_number == AiRun.odi_number
-    ).where(Complaint.vehicle_id == vehicle.id).distinct()))
+    ).where(Complaint.vehicle_id == vehicle.id).distinct()
+    runs = set(db.scalars(owned_runs(query, scope)))
     for complaint in report["complaints"]:
         complaint["has_run"] = complaint["odi_number"] in runs
     return report
@@ -188,11 +224,13 @@ def compare(
     left_id: int = Query(ge=1),
     right_id: int = Query(ge=1),
     db: Session = Depends(get_db),
+    scope: str | None = Depends(security.visitor_scope),
 ):
     """Compare two previously imported vehicles without refetching NHTSA data."""
+    security.consume_quota(db, scope, "read")
     if left_id == right_id:
         raise HTTPException(400, "Choose two different vehicles to compare.")
-    left, right = db.get(Vehicle, left_id), db.get(Vehicle, right_id)
+    left, right = owned_vehicle(db, left_id, scope), owned_vehicle(db, right_id, scope)
     if left is None or right is None:
         raise HTTPException(404, "One or both vehicles were not found. Import them first.")
     return compare_vehicles(db, left, right)
@@ -204,30 +242,44 @@ async def sync(
     model: str = Query(min_length=1, max_length=100),
     year: int = Query(ge=MIN_MODEL_YEAR, le=MAX_MODEL_YEAR),
     db: Session = Depends(get_db),
+    scope: str | None = Depends(security.visitor_scope),
 ):
-    # This endpoint is intended for localhost development only, NOT a public deployment.
     if SAVED_ONLY or os.getenv("AUTOINSIGHT_ENABLE_SYNC", "true").lower() != "true":
         raise HTTPException(403, "Interactive data syncing is disabled")
+    security.consume_quota(db, scope, "sync")
+    if scope is not None:
+        # Reuse recent official data rather than fetching the same reports repeatedly.
+        saved = db.scalar(select(Vehicle).where(
+            Vehicle.year == year, Vehicle.make == normalize_name(make), Vehicle.model == normalize_name(model)))
+        if saved is not None and saved.last_synced_at is not None:
+            stamp = saved.last_synced_at
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            if (datetime.now(timezone.utc) - stamp).total_seconds() < 86_400:
+                save_to_garage(db, saved, scope)
+                return report_with_history(db, saved, scope)
     try:
         vehicle = await sync_vehicle(db, make, model, year)
-    except (httpx.HTTPError, ValueError, ImportError) as exc:
+    except (httpx.HTTPError, ValueError, ImportError, IntegrityError) as exc:
         db.rollback()
         saved = db.scalar(select(Vehicle).where(
             Vehicle.year == year, Vehicle.make == normalize_name(make), Vehicle.model == normalize_name(model)
         ))
         if saved is not None:
-            return {**report_with_history(db, saved), "fallback": True}
+            save_to_garage(db, saved, scope)
+            return {**report_with_history(db, saved, scope), "fallback": True}
         raise HTTPException(502, "Couldn’t load live NHTSA reports. Try again or open a saved vehicle.") from exc
-    return report_with_history(db, vehicle)
+    save_to_garage(db, vehicle, scope)
+    return report_with_history(db, vehicle, scope)
 
 
 
-def find_complaint(db: Session, odi_number: str):
+def find_complaint(db: Session, odi_number: str, scope=None):
     # The same NHTSA report can be attached to multiple vehicle records.
-    complaint = db.scalar(
-        select(Complaint).where(Complaint.odi_number == odi_number)
-        .order_by(Complaint.id).limit(1)
-    )
+    statement = select(Complaint).where(Complaint.odi_number == odi_number).order_by(Complaint.id).limit(1)
+    if scope is not None:
+        statement = statement.join(VisitorGarage, VisitorGarage.vehicle_id == Complaint.vehicle_id).where(VisitorGarage.scope == scope)
+    complaint = db.scalar(statement)
     if complaint is None:
         raise HTTPException(404, "Complaint not found.")
     return complaint
@@ -263,9 +315,11 @@ def complaint_ai_runs(
     odi_number: str,
     before_id: int | None = Query(default=None, ge=1),
     db: Session = Depends(get_db),
+    scope: str | None = Depends(security.visitor_scope),
 ):
-    find_complaint(db, odi_number)
-    statement = select(AiRun).where(AiRun.odi_number == odi_number)
+    security.consume_quota(db, scope, "read")
+    find_complaint(db, odi_number, scope)
+    statement = owned_runs(select(AiRun).where(AiRun.odi_number == odi_number), scope)
     if before_id is not None:
         statement = statement.where(AiRun.id < before_id)
     rows = db.scalars(statement.order_by(AiRun.id.desc()).limit(31)).all()
@@ -281,11 +335,12 @@ def analyze_complaint(
     odi_number: str,
     rerun: bool = False,
     db: Session = Depends(get_db),
+    scope: str | None = Depends(security.visitor_scope),
 ):
     if os.getenv("AFTERBADGE_ENABLE_AI", "false").lower() != "true":
         raise HTTPException(403, "AI analysis is disabled.")
 
-    complaint = find_complaint(db, odi_number)
+    complaint = find_complaint(db, odi_number, scope)
     complaint_text = complaint.summary
     reported_components = component_names(complaint.components)
     report = {"odi_number": odi_number, "reported_components": reported_components}
@@ -298,15 +353,18 @@ def analyze_complaint(
     cache_key = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
     if not rerun:
         previous = db.scalar(
-            select(AiRun).where(AiRun.cache_key == cache_key).order_by(AiRun.id.desc()).limit(1)
+            owned_runs(select(AiRun).where(AiRun.cache_key == cache_key).order_by(AiRun.id.desc()).limit(1), scope)
         )
         if previous is not None:
             return {**report, "issues": previous.issues, "run": serialize_run(previous), "cached": True}
 
-    with ai_request_lock:
-        if ai_request_count["used"] >= AI_REQUEST_LIMIT:
-            raise HTTPException(429, "AI request limit reached. Restart the backend to reset.")
-        ai_request_count["used"] += 1
+    if scope is not None:
+        security.consume_quota(db, scope, "ai")
+    else:
+        with ai_request_lock:
+            if ai_request_count["used"] >= AI_REQUEST_LIMIT:
+                raise HTTPException(429, "AI request limit reached. Restart the backend to reset.")
+            ai_request_count["used"] += 1
 
     try:
         result = classify_complaint(complaint_text)
@@ -330,6 +388,9 @@ def analyze_complaint(
         issues=result["issues"],
     )
     db.add(run)
+    if scope is not None:
+        db.flush()
+        db.add(VisitorRun(run_id=run.id, scope=scope))
     db.commit()
     return {**report, "issues": run.issues, "run": serialize_run(run), "cached": False}
 
@@ -351,9 +412,10 @@ def save_run_review(
     run_id: int,
     review: ReviewInput,
     db: Session = Depends(get_db),
+    scope: str | None = Depends(security.visitor_scope),
 ):
-    # The app is local. Review writes do not use Gemini or change an AiRun.
-    run = db.scalar(select(AiRun).where(AiRun.id == run_id, AiRun.odi_number == odi_number))
+    # Review writes do not use Gemini or change an AiRun.
+    run = db.scalar(owned_runs(select(AiRun).where(AiRun.id == run_id, AiRun.odi_number == odi_number), scope))
     if run is None:
         raise HTTPException(404, "AI run not found for this complaint.")
     if review.kind == "correction":
@@ -369,6 +431,7 @@ def save_run_review(
     if not match:
         raise HTTPException(422, "Copy the evidence from the original complaint.")
 
+    security.consume_quota(db, scope, "review")
     saved = AiRunReview(
         run_id=run.id,
         created_at=datetime.now(timezone.utc),
@@ -382,3 +445,9 @@ def save_run_review(
     db.add(saved)
     db.commit()
     return serialize_review(saved)
+
+# The production frontend is served by this same HTTPS origin, not localhost.
+if security.PUBLIC_MODE:
+    from fastapi.staticfiles import StaticFiles
+    www = Path(__file__).resolve().parent.parent / "static"
+    app.mount("/", StaticFiles(directory=www, html=True), name="frontend")

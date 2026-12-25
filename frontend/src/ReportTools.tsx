@@ -10,7 +10,7 @@ export function ReportActions({vehicle, groups}: Props) {
   const [manual,setManual] = useState("");
   const hash = "#" + snapshot(vehicle, groups);
   async function share() {
-    const url = "https://afterbadge-workspace.naturalbagel11.chatgpt.site/report.html" + hash;
+    const url = (import.meta.env.PROD ? window.location.origin : "https://afterbadge-workspace.naturalbagel11.chatgpt.site") + "/report.html" + hash;
     try {
       await navigator.clipboard.writeText(url);
       setMessage("Summary link copied");

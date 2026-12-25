@@ -77,3 +77,23 @@ class AiRunReview(Base):
     evidence: Mapped[str] = mapped_column(Text, nullable=False)
     note: Mapped[str] = mapped_column(Text, nullable=False, default="")
     run: Mapped[AiRun] = relationship(back_populates="reviews")
+
+class VisitorGarage(Base):
+    """The common vehicle report is public; which visitor saved it is private."""
+    __tablename__ = "visitor_garage"
+    scope: Mapped[str] = mapped_column(String(64), primary_key=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id"), primary_key=True)
+
+
+class VisitorRun(Base):
+    """Ownership of an AI run and its associated reviews."""
+    __tablename__ = "visitor_runs"
+    run_id: Mapped[int] = mapped_column(ForeignKey("ai_runs.id"), primary_key=True)
+    scope: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+
+
+class PublicQuota(Base):
+    __tablename__ = "public_quota"
+    bucket: Mapped[str] = mapped_column(String(100), primary_key=True)
+    window_key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    used: Mapped[int] = mapped_column(Integer, nullable=False)
